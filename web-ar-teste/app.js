@@ -143,6 +143,7 @@ $("btn-reg").addEventListener("click", () => {
     try { r = registerNearHalf(m); } catch (e) { r = { ok: false, error: "erro interno: " + e.message }; }
     const dt = Math.round(performance.now() - t0);
     if (r.ok) {
+      for (const k in lastPatch) delete lastPatch[k];
       reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
       for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
       if (tracker) freeTracker(tracker);
@@ -173,7 +174,10 @@ $("btn-save").addEventListener("click", () => {
 
 // ---------- leitura por quadro ----------
 function apH(h, p) { const w = h[6] * p[0] + h[7] * p[1] + h[8]; return [(h[0] * p[0] + h[1] * p[1] + h[2]) / w, (h[3] * p[0] + h[4] * p[1] + h[5]) / w]; }
-const MAX_SIMULTANEOUS = 6;         // mais que isso mudando de uma vez = foi a câmera, não as cartas
+const MAX_SIMULTANEOUS = 6;
+const STILL_MAX = 14;               // variação média máxima (0–255) entre leituras para considerar a zona parada
+const lastPatch = {};
+let lastInfo = {};         // mais que isso mudando de uma vez = foi a câmera, não as cartas
 let smoothPts = null;
 
 function updateTracking(m) {
@@ -206,17 +210,23 @@ function processFrame() {
     if (lost >= 3) setStatus("Perdi o tapete de vista — aponte a câmera de volta para a sua metade.", "warn");
     m.delete(); return;                       // sem tapete: não muda nenhuma zona
   }
-  const obs = {};
+  const obs = {}, still = {}, info = {};
   for (const [k, z] of Object.entries(readZones)) {
-    const o = readZone(zonePatch(m, z.quad), empty[k]);
-    obs[k] = o.hand ? track[k].state : (o.occupied ? o.position : null);   // mão por cima: mantém o que já sabia
+    const patch = zonePatch(m, z.quad);
+    const o = readZone(patch, empty[k]);
+    const mot = patchMotion(patch, lastPatch[k]); lastPatch[k] = patch;
+    obs[k] = o.occupied ? o.position : null;
+    still[k] = mot < STILL_MAX;                 // mão em movimento: não está parado
+    info[k] = { frac: o.frac, mot };
   }
   m.delete();
+  lastInfo = info;
   const changing = Object.keys(obs).filter((k) => obs[k] !== track[k].state).length;
   if (changing > MAX_SIMULTANEOUS) return;   // mudança geral (luz, câmera esbarrada): ignora este quadro
   for (const [k, key] of Object.entries(obs)) {
     const t = track[k];
     if (key === t.state) { t.pend = null; t.n = 0; continue; }
+    if (!still[k]) { t.pend = null; t.n = 0; continue; }   // algo se mexendo na zona: espera parar
     if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
     const need = k.startsWith("MONSTER") ? N_CONFIRM_MONSTER : N_CONFIRM;
     if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }

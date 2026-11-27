@@ -235,17 +235,27 @@ function registerNearHalf(rgba) {
   if (!pair) return { ok: false, error: "não achei 2 fileiras de 7 zonas da sua metade", zones: Z.length, rows: rows.length };
   let H = fitHalf(Z, pair);
   if (!H) return { ok: false, error: "não consegui alinhar as colunas", zones: Z.length, rows: rows.length };
-  // Coluna deslocada (ex.: zona do Deck cortada na borda): testar deslocar a grade 1 coluna.
+  // Coluna deslocada: as zonas são iguais lado a lado, então "quantas zonas a grade acerta" quase empata.
+  // A pista que decide: ALÉM das pontas (antes do Campo/Deck Extra e depois do Cemitério/Deck) não há zona.
+  // Nota = acertos nas 14 casas − 2 × zonas encontradas além das pontas − 2 × casas fora da imagem.
+  const hitAt = (kk, rr) => {
+    const [x, y] = applyH(H, kk, rr), [x2] = applyH(H, kk + 0.5, rr), tol = 0.7 * Math.abs(x2 - x);
+    return { hit: Z.some((z) => Math.hypot(z.x - x, z.y - y) < tol), out: x < 0 || x > rgba.cols || y < 0 || y > rgba.rows };
+  };
   let best = null;
-  for (const d of [0, -1, 1]) {
-    let hits = 0, outside = 0;
-    for (let rr = 0; rr < 2; rr++) for (let k = 0; k < 7; k++) {
-      const [x, y] = applyH(H, k + d, rr);
-      if (x < 0 || x > rgba.cols || y < 0 || y > rgba.rows) outside++;
-      const [x2] = applyH(H, k + d + 0.5, rr), tol = 0.35 * Math.abs(x2 - x) * 2;
-      if (Z.some((z) => Math.hypot(z.x - x, z.y - y) < tol)) hits++;
+  for (const d of [0, -1, 1, -2, 2]) {
+    let hits = 0, outside = 0, beyond = 0;
+    for (let rr = 0; rr < 2; rr++) {
+      for (let k = 0; k < 7; k++) { const h = hitAt(k + d, rr); hits += h.hit; outside += h.out; }
+      for (const kk of [d - 1, d + 7]) {
+        // perto da borda da imagem costuma haver "zonas" falsas (pedaços cortados): não contam como prova
+        const [x, y] = applyH(H, kk, rr), [x2] = applyH(H, kk + 0.5, rr), m = Math.abs(x2 - x);
+        const nearEdge = x < m || x > rgba.cols - m || y < m || y > rgba.rows - m;
+        const h = hitAt(kk, rr); if (!h.out && !nearEdge) beyond += h.hit;
+      }
     }
-    const score = hits - 2 * outside;
+    const score = hits - 2 * beyond - 2 * outside;
+    if (globalThis.__DEBUG_SHIFT) console.log('  deslocamento', d, 'acertos', hits, 'além das pontas', beyond, 'fora', outside, 'nota', score);
     if (!best || score > best.score) best = { d, score };
   }
   if (best.d) { const T = [1, 0, best.d, 0, 1, 0, 0, 0, 1]; H = mul3(H, T); }
@@ -271,6 +281,14 @@ function zonePatch(rgba, quad) {
   return data;   // RGBA
 }
 
+// Quanto a casa mudou desde a leitura anterior (0–255). Carta parada ≈ pouco; mão em movimento ≈ muito.
+function patchMotion(cur, prev) {
+  if (!prev) return 255;
+  let d = 0, n = 0;
+  for (let i = 0; i < cur.length; i += 4) { d += Math.abs(cur[i] - prev[i]) + Math.abs(cur[i + 1] - prev[i + 1]) + Math.abs(cur[i + 2] - prev[i + 2]); n += 3; }
+  return d / n;
+}
+
 // Compara a casa atual com a casa vazia (ganho de luz estimado nas faixas de cima/baixo).
 function readZone(cur, empty) {
   const band = 4, gain = [0, 0, 0], ref = [0, 0, 0];
@@ -287,10 +305,7 @@ function readZone(cur, empty) {
   }
   const frac = changed / (PW * PH);
   if (frac < 0.2) return { occupied: false, frac };
-  // Mão/braço: atravessa a borda de cima ou de baixo da casa (vem do jogador ou do oponente).
-  // Uma carta fica dentro da casa (em pé ~73% da altura, deitada ~51%), sem tocar essas bordas.
-  const edge = (y0, y1) => { let c = 0; for (let y = y0; y < y1; y++) for (let x = 0; x < PW; x++) { const i = (y * PW + x) * 4; let d = 0; for (let q = 0; q < 3; q++) { const v = cur[i + q] * g[q] - empty[i + q]; d += v * v; } if (Math.sqrt(d) > 40) c++; } return c / ((y1 - y0) * PW); };
-  if (edge(0, 3) > 0.3 || edge(PH - 3, PH) > 0.3) return { occupied: true, hand: true, frac };
+
   const hR = (maxY - minY + 1) / PH, wR = (maxX - minX + 1) / PW;
   return { occupied: true, frac, position: hR / Math.max(wR, 1e-3) < 0.75 ? "DEF" : "ATK" };
 }
@@ -362,4 +377,4 @@ function trackFrame(tr, rgba) {
 }
 function freeTracker(tr) { tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
 
-if (typeof module !== "undefined") module.exports = { freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+if (typeof module !== "undefined") module.exports = { patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
