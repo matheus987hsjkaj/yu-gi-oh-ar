@@ -8,6 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
+import { sizeOf } from "./modelos-config.js";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -136,7 +137,7 @@ export async function summon(key, modelId, position) {
   try { gltf = await preload(modelId); } catch (e) { return; }
   if (live[key] !== slot) return;                                           // foi removido enquanto carregava
   const obj = cloneSkinned(gltf.scene);
-  slot.baseScale = fitScale(gltf.scene);
+  slot.baseScale = fitScale(gltf.scene) * sizeOf(modelId);
   obj.scale.setScalar(slot.baseScale * sizeFactor);
   slot.obj = obj; slot.root.add(obj);
   slot.mixer = new THREE.AnimationMixer(obj); slot.actions = {};

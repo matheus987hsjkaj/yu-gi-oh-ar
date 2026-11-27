@@ -30,6 +30,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { OrbitControls } from "./lib/three-0.160.0/addons/controls/OrbitControls.js";
+import { sizeOf } from "./modelos-config.js";
 
 const MODELS = [
   { id: "big_jaws", name: "Surfacing Big Jaws" },
@@ -90,7 +91,7 @@ async function load(m) {
   current = gltf.scene; scene.add(current);
   // mesmo tamanho do jogo: maior medida no chão ≈ 1,2× a carta (86 mm), altura até 10 cm
   { const sz = new THREE.Box3().setFromObject(current).getSize(new THREE.Vector3());
-    current.scale.setScalar(Math.min(0.086 * 1.2 / Math.max(sz.x, sz.z, 1e-3), 0.10 / Math.max(sz.y, 1e-3))); }
+    current.scale.setScalar(Math.min(0.086 * 1.2 / Math.max(sz.x, sz.z, 1e-3), 0.10 / Math.max(sz.y, 1e-3)) * sizeOf(m.id)); }
   mixer = new THREE.AnimationMixer(current); actions = {};
   for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
   mixer.addEventListener("finished", (e) => { const n = e.action.getClip().name; if (n !== "Destroy") play("Idle"); });
@@ -98,7 +99,7 @@ async function load(m) {
   const box = new THREE.Box3().setFromObject(current), size = box.getSize(new THREE.Vector3());
   // enquadramento fixo: todos os monstros têm o tamanho padrão do jogo (~1,2× a carta)
   controls.target.set(0, 0.04, 0);
-  camera.position.set(0.13, 0.15, 0.2);
+  { const k = Math.max(1, sizeOf(m.id)); camera.position.set(0.13 * k, 0.15 * k, 0.2 * k); controls.target.set(0, 0.04 * k, 0); }
   document.getElementById("info").innerHTML = "";
   for (const line of [m.name, `${Math.round(tris).toLocaleString("pt-BR")} triângulos`, `altura ${(size.y * 100).toFixed(1)} cm`, `carregou em ${Math.round(dt)} ms`]) {
     const d = document.createElement("div"); d.textContent = line; document.getElementById("info").append(d);
