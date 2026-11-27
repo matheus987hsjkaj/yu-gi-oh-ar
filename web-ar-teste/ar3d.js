@@ -1,0 +1,184 @@
+/* Camada 3D do teste de AR: monstros animados (glTF) em pé sobre as zonas do tapete.
+ *
+ * Pose da câmera a partir do cadastro: a homografia grade->imagem vira uma homografia em METROS
+ * (o tamanho físico de uma zona é ~ o de uma carta com moldura: 62 × 89 mm) e é decomposta em
+ * rotação + translação usando uma lente estimada (campo de visão horizontal, padrão 68°).
+ * Mundo: origem no centro da sua metade, X para a sua direita, Y para cima, Z na sua direção.
+ */
+import * as THREE from "three";
+import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
+import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
+
+const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
+const params = new URLSearchParams(location.search);
+let HFOV = parseFloat(params.get("fov") || "68");
+const MODEL_BASE = params.get("modelos") || "../content/modelos-teste/";
+export const MODELS = [
+  { id: "big_jaws", name: "Surfacing Big Jaws" },
+  { id: "buzzsaw_shark", name: "Buzzsaw Shark" },
+  { id: "abyss_shark", name: "Abyss Shark" },
+  { id: "nash_knight", name: "N.As.H. Knight" },
+];
+
+let renderer, scene, camera, clock, canvas, W = 800, H = 600;
+let grid = null;                       // { Hw (mundo->imagem), zones: {key: {x,z}} }
+const loader = new GLTFLoader(), cache = {}, live = {};
+let lastSummoned = null;
+
+export function init(canvasEl) {
+  canvas = canvasEl;
+  renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setClearColor(0x000000, 0);
+  scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xdff0ff, 0x30302a, 1.7));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(0.2, 0.6, 0.35); scene.add(sun);
+  camera = new THREE.PerspectiveCamera(50, 4 / 3, 0.01, 20);
+  camera.matrixAutoUpdate = false;
+  clock = new THREE.Clock();
+  renderer.setAnimationLoop(tick);
+  for (const m of MODELS) preload(m.id).catch(() => {});
+}
+
+function preload(id) {
+  if (!cache[id]) {
+    const p = loader.loadAsync(MODEL_BASE + id + ".glb");
+    p.catch(() => { if (cache[id] === p) delete cache[id]; });   // modelo não publicado: tudo bem, pode vir do aparelho
+    cache[id] = p;
+  }
+  return cache[id];
+}
+
+/** Modelos escolhidos pelo jogador no próprio aparelho (não saem do celular). Devolve os ids. */
+export function addFiles(files) {
+  const ids = [];
+  for (const f of files) {
+    if (!/\.glb$/i.test(f.name)) continue;
+    const id = f.name.replace(/\.glb$/i, "");
+    cache[id] = loader.loadAsync(URL.createObjectURL(f));
+    if (!MODELS.find((m) => m.id === id)) MODELS.push({ id, name: id.replace(/[_-]+/g, " ") });
+    ids.push(id);
+  }
+  return ids;
+}
+
+// ---------------------------------------------------------------- pose
+function mat3mul(a, b) { const r = new Array(9).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j]; return r; }
+const norm = (v) => Math.hypot(v[0], v[1], v[2]);
+const scale = (v, s) => v.map((x) => x * s);
+const sub = (a, b) => a.map((x, i) => x - b[i]);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+
+/** reg: resultado de registerNearHalf (H grade->imagem, sPx/lPx, zonas). frameW/H: resolução de processamento. */
+export function setGrid(reg, frameW, frameH) {
+  W = frameW; H = frameH;
+  renderer.setSize(W, H, false);
+  const Hg = reg.H;                                         // (k, rr) -> pixel
+  const at = (k, r) => { const w = Hg[6] * k + Hg[7] * r + Hg[8]; return [(Hg[0] * k + Hg[1] * r + Hg[2]) / w, (Hg[3] * k + Hg[4] * r + Hg[5]) / w]; };
+  // tamanho de uma "casa" (passo da grade) em metros, pela razão zona/passo medida na imagem
+  const pitchX = Math.hypot(...sub(at(4, 0.5), at(2, 0.5))) / 2;
+  const pitchZ = Math.hypot(...sub(at(3, 1), at(3, 0)));
+  const pxM = ZONE_W_M * pitchX / reg.sPx, pzM = ZONE_H_M * pitchZ / reg.lPx;
+  // mundo (X, Z) em metros -> grade: k = X/pxM + 3 ; rr = Z/pzM + 0.5
+  const A = [1 / pxM, 0, 3, 0, 1 / pzM, 0.5, 0, 0, 1];
+  const Hw = mat3mul(Hg, A);
+  const f = (W / 2) / Math.tan((HFOV * Math.PI) / 360), cx = W / 2, cy = H / 2;
+  const Kinv = [1 / f, 0, -cx / f, 0, 1 / f, -cy / f, 0, 0, 1];
+  const B = mat3mul(Kinv, Hw);
+  let b1 = [B[0], B[3], B[6]], b2 = [B[1], B[4], B[7]], b3 = [B[2], B[5], B[8]];
+  let lam = 2 / (norm(b1) + norm(b2));
+  if (b3[2] * lam < 0) lam = -lam;                          // o tapete fica NA FRENTE da câmera
+  const rX = scale(b1, lam), rZ0 = scale(b2, lam), t = scale(b3, lam);
+  const ex = scale(rX, 1 / norm(rX));
+  let ez = sub(rZ0, scale(ex, dot(ex, rZ0))); ez = scale(ez, 1 / norm(ez));
+  const ey = cross(ez, ex);                                  // Y = Z × X (mundo destro)
+  const upTowardCam = dot(ey, scale(t, -1)) > 0;
+  // extrínseca OpenCV: Xc = R Xw + t, colunas de R = eixos do mundo vistos pela câmera
+  const E = new THREE.Matrix4().set(
+    ex[0], ey[0], ez[0], t[0],
+    ex[1], ey[1], ez[1], t[1],
+    ex[2], ey[2], ez[2], t[2],
+    0, 0, 0, 1);
+  const flip = new THREE.Matrix4().makeScale(1, -1, -1);    // câmera OpenCV -> câmera three.js
+  camera.matrix.copy(E).invert().multiply(flip);
+  camera.matrixWorld.copy(camera.matrix);
+  camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+  camera.fov = (2 * Math.atan((H / 2) / f) * 180) / Math.PI; camera.aspect = W / H; camera.updateProjectionMatrix();
+  const zones = {};
+  for (const [key, z] of Object.entries(reg.zones)) zones[key] = { x: (z.k - 3) * pxM, z: (z.rr - 0.5) * pzM };
+  grid = { zones, pxM, pzM, dist: norm(t), upTowardCam };
+  return { pxM, pzM, distM: norm(t), upTowardCam, hfov: HFOV };
+}
+
+// ---------------------------------------------------------------- monstros
+function ring(color) {
+  const g = new THREE.RingGeometry(0.03, 0.045, 48);
+  const m = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
+  const r = new THREE.Mesh(g, m); r.rotation.x = -Math.PI / 2; r.position.y = 0.001; return r;
+}
+
+export async function summon(key, modelId, position) {
+  if (!grid || !grid.zones[key]) return;
+  remove(key, true);
+  const slot = { key, modelId, position, root: new THREE.Group(), dying: false };
+  live[key] = slot;
+  const z = grid.zones[key];
+  slot.root.position.set(z.x, 0, z.z);
+  slot.root.rotation.y = Math.PI + (position === "DEF" ? Math.PI / 2 : 0);   // olha para o oponente (−Z); DEF de lado
+  const halo = ring(position === "DEF" ? 0x5aa0ff : 0x36c2ff); slot.root.add(halo); slot.halo = halo;
+  scene.add(slot.root);
+  let gltf;
+  try { gltf = await preload(modelId); } catch (e) { return; }
+  if (live[key] !== slot) return;                                           // foi removido enquanto carregava
+  const obj = cloneSkinned(gltf.scene);
+  slot.obj = obj; slot.root.add(obj);
+  slot.mixer = new THREE.AnimationMixer(obj); slot.actions = {};
+  for (const c of gltf.animations) slot.actions[c.name] = slot.mixer.clipAction(c);
+  slot.mixer.addEventListener("finished", (e) => {
+    const n = e.action.getClip().name;
+    if (n === "Destroy") { scene.remove(slot.root); if (live[key] === slot) delete live[key]; }
+    else play(slot, "Idle");
+  });
+  play(slot, slot.actions.Summon ? "Summon" : "Idle");
+  lastSummoned = key;
+}
+
+function play(slot, name) {
+  const a = slot.actions && slot.actions[name]; if (!a) return;
+  if (slot.active && slot.active !== a) slot.active.fadeOut(0.12);
+  a.reset();
+  if (name === "Idle") a.setLoop(THREE.LoopRepeat); else { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+  a.fadeIn(0.12).play(); slot.active = a;
+}
+
+export function remove(key, instant) {
+  const slot = live[key]; if (!slot) return;
+  if (instant || !slot.actions || !slot.actions.Destroy) { scene.remove(slot.root); delete live[key]; return; }
+  if (slot.dying) return;
+  slot.dying = true; play(slot, "Destroy");
+}
+
+export function setPosition(key, position) {
+  const slot = live[key]; if (!slot) return;
+  slot.position = position;
+  slot.root.rotation.y = Math.PI + (position === "DEF" ? Math.PI / 2 : 0);
+  slot.halo.material.color.set(position === "DEF" ? 0x5aa0ff : 0x36c2ff);
+}
+
+export function action(name, key) {
+  const slot = live[key || lastSummoned]; if (!slot || slot.dying) return false;
+  if (name === "Destroy") { remove(slot.key); return true; }
+  play(slot, name); return true;
+}
+
+export function liveCount() { return Object.keys(live).length; }
+
+function tick() {
+  const d = clock.getDelta();
+  for (const s of Object.values(live)) {
+    if (s.mixer) s.mixer.update(d);
+    if (s.halo) s.halo.rotation.z += d * 0.8;
+  }
+  if (grid) renderer.render(scene, camera);
+}

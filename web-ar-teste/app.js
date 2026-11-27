@@ -6,6 +6,7 @@ const video = $("video"), overlay = $("overlay"), ctx = overlay.getContext("2d")
 const proc = document.createElement("canvas"), pctx = proc.getContext("2d", { willReadFrequently: true });
 const PROC_W = 800;                 // resolução de processamento (largura)
 const N_CONFIRM = 3;                // leituras iguais seguidas para confirmar mudança
+const N_CONFIRM_MONSTER = 5;        // monstros: um pouco mais (~0,5 s) para a mão passando não invocar nada
 
 let cvReady = false, camReady = false, showZones = true;
 let reg = null;                     // resultado do cadastro
@@ -73,7 +74,13 @@ $("btn-reg").addEventListener("click", () => {
     if (r.ok) {
       reg = r; empty = {};
       for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
-      setStatus(`Cadastro OK em ${dt} ms: 14 zonas (câmera ${video.videoWidth}×${video.videoHeight}). Agora coloque cartas na sua metade.`, "ok");
+      let extra = "";
+      if (window.AR3D) {
+        for (const k of Object.keys(r.zones)) AR3D.remove(k, true);
+        const info = AR3D.setGrid(r, proc.width, proc.height);
+        extra = ` · câmera a ~${Math.round(info.distM * 100)} cm do tapete`;
+      }
+      setStatus(`Cadastro OK em ${dt} ms: 14 zonas (câmera ${video.videoWidth}×${video.videoHeight})${extra}. Coloque cartas na sua metade.`, "ok");
     } else {
       setStatus(`Não deu (${r.error}). Dicas: sua metade inteira e vazia na tela, sem reflexo de luz forte. Tente de novo.`, "bad");
     }
@@ -97,10 +104,23 @@ function processFrame() {
     const t = track[k];
     if (key === t.state) { t.pend = null; t.n = 0; continue; }
     if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
-    if (t.n >= N_CONFIRM) { t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; }
+    const need = k.startsWith("MONSTER") ? N_CONFIRM_MONSTER : N_CONFIRM;
+    if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
   }
   m.delete();
 }
+
+// ---------- monstros 3D ----------
+function onZoneChange(k, old, now) {
+  if (!window.AR3D || !k.startsWith("MONSTER")) return;
+  if (!old && now) AR3D.summon(k, $("model-pick").value, now);
+  else if (old && !now) AR3D.remove(k);
+  else if (old && now) AR3D.setPosition(k, now);
+  for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;
+}
+$("btn-attack").addEventListener("click", () => window.AR3D && AR3D.action("Attack"));
+$("btn-damage").addEventListener("click", () => window.AR3D && AR3D.action("Damage"));
+$("btn-destroy").addEventListener("click", () => window.AR3D && AR3D.action("Destroy"));
 
 // ---------- desenho ----------
 function viewMap() {
@@ -175,7 +195,7 @@ function loop(t) {
   for (const [k, z] of Object.entries(reg.zones)) {
     const st = track[k].state; if (!st) continue;
     z.since = track[k].since;
-    if (k.startsWith("MONSTER")) drawHologram(z, st, t, vm);
+    if (k.startsWith("MONSTER")) { if (!window.AR3D) drawHologram(z, st, t, vm); }
     else if (k.startsWith("ST_") || k === "FIELD") drawPanel(z, t, vm);
   }
 }

@@ -13,3 +13,5 @@ tests/datasets/
 # imagens derivadas de fotos pessoais (casa/deck do responsável) — não vão para o repositório público
 docs/fase2/2026-11-26-deteccao-cartas-encostadas.jpg
 docs/fase2/2026-11-26-tapete-real-2-foto-*.jpg
+# modelos 3D: origem/licença a confirmar pelo responsável antes de publicar
+content/modelos-teste/

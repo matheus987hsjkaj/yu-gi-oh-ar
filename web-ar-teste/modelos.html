@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Visualizador de monstros</title>
+<style>
+  :root { color-scheme: dark; --bg:#070b10; --fg:#e8eef5; --muted:#93a3b3; --acc:#36c2ff; }
+  * { box-sizing: border-box; } [hidden] { display:none !important; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow:hidden; }
+  #view { position:fixed; inset:0; }
+  .bar { position:fixed; left:0; right:0; display:flex; flex-wrap:wrap; gap:6px; padding:8px max(12px, env(safe-area-inset-right,0px)) 8px max(12px, env(safe-area-inset-left,0px)); z-index:2; }
+  #models { top:0; padding-top:calc(8px + env(safe-area-inset-top,0px)); background:linear-gradient(#000c,#0000); }
+  #anims { bottom:0; padding-bottom:calc(8px + env(safe-area-inset-bottom,0px)); background:linear-gradient(#0000,#000c); }
+  button { appearance:none; border:1px solid #ffffff33; background:#0b141dcc; color:var(--fg); border-radius:10px; padding:9px 12px; font:600 14px system-ui,sans-serif; }
+  button.on { border-color:var(--acc); background:#0f6fa0e6; }
+  .pick { border:1px dashed #36c2ff99; color:var(--acc); border-radius:10px; padding:9px 12px; font:600 14px system-ui,sans-serif; cursor:pointer; }
+  #info { position:fixed; right:max(12px, env(safe-area-inset-right,0px)); top:calc(64px + env(safe-area-inset-top,0px)); font-size:12px; color:var(--muted); text-align:right; line-height:1.5; z-index:2; font-variant-numeric:tabular-nums; }
+  #msg { position:fixed; inset:0; display:grid; place-items:center; color:var(--muted); z-index:1; pointer-events:none; }
+</style>
+<script type="importmap">{ "imports": { "three": "./lib/three-0.160.0/three.module.min.js" } }</script>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="models" class="bar"></div>
+<div id="info"></div>
+<div id="anims" class="bar"></div>
+<div id="msg">Carregando…</div>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
+import { OrbitControls } from "./lib/three-0.160.0/addons/controls/OrbitControls.js";
+
+const MODELS = [
+  { id: "big_jaws", name: "Surfacing Big Jaws" },
+  { id: "buzzsaw_shark", name: "Buzzsaw Shark" },
+  { id: "abyss_shark", name: "Abyss Shark" },
+  { id: "nash_knight", name: "N.As.H. Knight" },
+];
+const BASE = new URLSearchParams(location.search).get("base") || "../content/modelos-teste/";
+const ONE_SHOT = ["Summon", "Attack", "Damage", "Destroy"];   // depois voltam para Idle (Destroy fica no fim)
+const ORDER = ["Summon", "Idle", "Attack", "Damage", "Destroy"];
+
+const canvas = document.getElementById("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x070b10);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.005, 10);
+camera.position.set(0.22, 0.22, 0.34);
+const controls = new OrbitControls(camera, canvas); controls.target.set(0, 0.07, 0); controls.enableDamping = true;
+scene.add(new THREE.HemisphereLight(0xcfe8ff, 0x202830, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(0.3, 0.6, 0.4); scene.add(sun);
+// referência: carta 59×86 mm no chão + grade de 1 cm
+const card = new THREE.Mesh(new THREE.PlaneGeometry(0.059, 0.086), new THREE.MeshBasicMaterial({ color: 0x1e5a80, transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+card.rotation.x = -Math.PI / 2; scene.add(card);
+const edge = new THREE.LineSegments(new THREE.EdgesGeometry(card.geometry), new THREE.LineBasicMaterial({ color: 0x36c2ff }));
+edge.rotation.x = -Math.PI / 2; scene.add(edge);
+const grid = new THREE.GridHelper(0.4, 40, 0x2a3846, 0x18222c); grid.position.y = -0.0005; scene.add(grid);
+
+const loader = new GLTFLoader();
+const clock = new THREE.Clock();
+let current = null, mixer = null, actions = {}, active = null;
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+function play(name) {
+  const a = actions[name]; if (!a) return;
+  for (const b of document.querySelectorAll("#anims button")) b.classList.toggle("on", b.dataset.anim === name);
+  if (active && active !== a) active.fadeOut(0.15);
+  a.reset();
+  if (ONE_SHOT.includes(name)) { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; } else a.setLoop(THREE.LoopRepeat);
+  a.fadeIn(0.15).play(); active = a;
+}
+
+async function load(m) {
+  document.getElementById("msg").textContent = "Carregando " + m.name + "…";
+  document.getElementById("msg").hidden = false;
+  for (const b of document.querySelectorAll("#models button")) b.classList.toggle("on", b.dataset.id === m.id);
+  if (current) { scene.remove(current); current = null; }
+  const t0 = performance.now();
+  let gltf;
+  try { gltf = await loader.loadAsync(m.url || BASE + m.id + ".glb"); }
+  catch (e) { document.getElementById("msg").textContent = "Não consegui carregar " + m.name + " (" + e.message + ")"; return; }
+  const dt = performance.now() - t0;
+  current = gltf.scene; scene.add(current);
+  mixer = new THREE.AnimationMixer(current); actions = {};
+  for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
+  mixer.addEventListener("finished", (e) => { const n = e.action.getClip().name; if (n !== "Destroy") play("Idle"); });
+  let tris = 0; current.traverse((o) => { if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
+  const box = new THREE.Box3().setFromObject(current), size = box.getSize(new THREE.Vector3());
+  // enquadramento automático: cabe o monstro inteiro, seja comprido ou alto
+  const r = Math.max(size.x, size.y, size.z, 0.09) * 0.75, c = box.getCenter(new THREE.Vector3());
+  controls.target.copy(c);
+  const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
+  camera.position.copy(c).add(new THREE.Vector3(0.55, 0.45, 0.7).normalize().multiplyScalar(dist));
+  document.getElementById("info").innerHTML = "";
+  for (const line of [m.name, `${Math.round(tris).toLocaleString("pt-BR")} triângulos`, `altura ${(size.y * 100).toFixed(1)} cm`, `carregou em ${Math.round(dt)} ms`]) {
+    const d = document.createElement("div"); d.textContent = line; document.getElementById("info").append(d);
+  }
+  const bar = document.getElementById("anims"); bar.textContent = "";
+  for (const n of [...ORDER.filter((x) => actions[x]), ...Object.keys(actions).filter((x) => !ORDER.includes(x))]) {
+    const b = document.createElement("button"); b.textContent = n; b.dataset.anim = n; b.onclick = () => play(n); bar.append(b);
+  }
+  document.getElementById("msg").hidden = true;
+  play(actions.Summon ? "Summon" : Object.keys(actions)[0]);
+}
+
+const mb = document.getElementById("models");
+const addBtn = (m) => { const b = document.createElement("button"); b.textContent = m.name; b.dataset.id = m.id; b.onclick = () => load(m); mb.insertBefore(b, pickLabel); };
+const pickLabel = document.createElement("label"); pickLabel.textContent = "Abrir .glb do aparelho"; pickLabel.className = "pick";
+const pickInput = document.createElement("input"); pickInput.type = "file"; pickInput.accept = ".glb,model/gltf-binary"; pickInput.multiple = true; pickInput.hidden = true;
+pickLabel.append(pickInput); mb.append(pickLabel);
+pickInput.addEventListener("change", () => {
+  let first = null;
+  for (const f of pickInput.files) {
+    const m = { id: f.name.replace(/\.glb$/i, ""), name: f.name.replace(/\.glb$/i, "").replace(/[_-]+/g, " "), url: URL.createObjectURL(f) };
+    MODELS.push(m); addBtn(m); first = first || m;
+  }
+  if (first) load(first);
+});
+for (const m of MODELS) addBtn(m);
+const want = new URLSearchParams(location.search).get("m");
+load(MODELS.find((m) => m.id === want) || MODELS[0]);
+
+renderer.setAnimationLoop(() => { const d = clock.getDelta(); if (mixer) mixer.update(d); controls.update(); renderer.render(scene, camera); });
+window.__viewer = { play, load, MODELS, get actions() { return actions; } };
+</script>
+</body>
+</html>

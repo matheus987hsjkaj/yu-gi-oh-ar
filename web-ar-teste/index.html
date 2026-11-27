@@ -29,11 +29,17 @@
   #help .card { max-width: 520px; background: #0e1620; border: 1px solid #ffffff22; border-radius: 16px; padding: 18px; line-height: 1.5; }
   #help h1 { font-size: 18px; margin: 0 0 8px; } #help ol { padding-left: 20px; margin: 8px 0 14px; } #help li { margin: 4px 0; }
   #help p { color: var(--muted); font-size: 13px; margin: 6px 0; }
+  #three { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; }
+  select { appearance:none; border:1px solid #ffffff33; background:#0b141dcc; color:var(--fg); border-radius:10px; padding:10px 12px; font:600 14px system-ui,sans-serif; }
+  #act { display:flex; gap:6px; flex-wrap:wrap; }
+  .btnlike { border:1px solid #ffffff33; background:#0b141dcc; color:var(--fg); border-radius:10px; padding:10px 12px; font:600 14px system-ui,sans-serif; cursor:pointer; }
 </style>
+<script type="importmap">{ "imports": { "three": "./lib/three-0.160.0/three.module.min.js" } }</script>
 </head>
 <body>
 <div id="stage">
   <video id="video" playsinline muted></video>
+  <canvas id="three"></canvas>
   <canvas id="overlay"></canvas>
 </div>
 
@@ -41,6 +47,14 @@
   <button id="btn-reg" class="primary" disabled>Cadastrar minha metade</button>
   <button id="btn-zones" disabled>Zonas: ligadas</button>
   <button id="btn-save" disabled>Salvar foto p/ diagnóstico</button>
+  <div id="act">
+    <select id="model-pick" aria-label="Monstro de teste para a próxima invocação"></select>
+    <label class="btnlike" for="model-files">Carregar meus modelos (.glb)</label>
+    <input id="model-files" type="file" accept=".glb,model/gltf-binary" multiple hidden>
+    <button id="btn-attack" disabled>Atacar</button>
+    <button id="btn-damage" disabled>Dano</button>
+    <button id="btn-destroy" disabled>Destruir</button>
+  </div>
   <div id="status">Carregando a visão computacional (≈10 MB, só na primeira vez)…</div>
 </div>
 
@@ -56,7 +70,7 @@
       <li>Apoie o celular (suporte, pilha de livros) do <b>seu lado</b> da mesa, inclinado, com <b>a sua metade do tapete inteira</b> na tela.</li>
       <li>Deixe a sua metade <b>vazia</b> e evite luz batendo direto no tapete.</li>
       <li>Toque em <b>Cadastrar minha metade</b>. As 14 zonas aparecem em verde.</li>
-      <li>Coloque cartas nas suas zonas: monstros ganham um holograma (em pé = ataque, deitado = defesa); magias/armadilhas, um painel.</li>
+      <li>Escolha o <b>monstro de teste</b> na lista e coloque uma carta numa zona de monstro: ele aparece animado em cima da carta. Girar a carta = defesa; tirar a carta = destruição. Use Atacar/Dano para testar as animações.</li>
     </ol>
     <p>Esta versão ainda <b>não identifica qual carta é</b> e assume o celular <b>parado</b>. Se mexer o celular, cadastre de novo.</p>
     <p>Se o cadastro falhar, toque em <b>Salvar foto p/ diagnóstico</b> e me mande a imagem.</p>
@@ -67,5 +81,22 @@
 <script src="mat.js"></script>
 <script src="app.js"></script>
 <script src="lib/opencv-4.10.0.js" async onload="onOpenCvLoaded()"></script>
+<script type="module">
+  import * as AR3D from "./ar3d.js";
+  window.AR3D = AR3D;
+  AR3D.init(document.getElementById("three"));
+  const sel = document.getElementById("model-pick");
+  const fill = (pick) => {
+    sel.textContent = "";
+    for (const m of AR3D.MODELS) { const o = document.createElement("option"); o.value = m.id; o.textContent = "Monstro: " + m.name; sel.append(o); }
+    if (pick) sel.value = pick;
+  };
+  fill();
+  document.getElementById("model-files").addEventListener("change", (e) => {
+    const ids = AR3D.addFiles(e.target.files);
+    fill(ids[0]);
+    document.getElementById("status").textContent = ids.length ? `${ids.length} modelo(s) carregado(s) do seu aparelho.` : "Nenhum arquivo .glb escolhido.";
+  });
+</script>
 </body>
 </html>

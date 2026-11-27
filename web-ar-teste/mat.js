@@ -241,7 +241,8 @@ function registerNearHalf(rgba) {
   }
   const bad = sanity(zones, Z);
   if (bad) return { ok: false, error: "resultado incoerente (" + bad + ")", zones: Z.length, rows: rows.length };
-  return { ok: true, H, zones, nZones: Z.length, nRows: rows.length };
+  const used = pair[0].idx.concat(pair[1].idx).map((m) => Z[m]);
+  return { ok: true, H, zones, nZones: Z.length, nRows: rows.length, sPx: median(used.map((z) => z.s)), lPx: median(used.map((z) => z.l)) };
 }
 
 // ---------------------------------------------------------------- leitura das zonas
