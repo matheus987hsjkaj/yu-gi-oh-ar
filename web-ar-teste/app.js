@@ -66,8 +66,11 @@ async function refreshCameraUI() {
     zoom.min = caps.zoom.min; zoom.max = Math.min(caps.zoom.max, 2); zoom.step = caps.zoom.step || 0.1;
     zoom.value = track.getSettings().zoom || 1; $("zoom-box").hidden = false; showZoom();
   } else $("zoom-box").hidden = true;
+  // A opção 0.6x só faz sentido se o aparelho oferece zoom abaixo de 1x ou outra câmera traseira.
+  const wideAvailable = (caps.zoom && caps.zoom.min < 1) || cams.length > 1;
+  $("lens-box").hidden = !wideAvailable;
   const saved = store.get("lente-" + (cur || "padrao"));
-  lens.value = saved || (/wide|ultra|grande|0\.6/i.test(sel.selectedOptions[0]?.textContent || "") ? "ultra" : "main");
+  lens.value = wideAvailable && saved ? saved : "main";
   applyFov();
 }
 function showZoom() { $("zoom-val").textContent = Number($("cam-zoom").value).toFixed(1) + "x"; }
@@ -142,7 +145,7 @@ $("btn-reg").addEventListener("click", () => {
     if (r.ok) {
       reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
       for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
-      if (tracker) { tracker.des.delete(); tracker.orb.delete(); tracker.matcher.delete(); }
+      if (tracker) freeTracker(tracker);
       tracker = makeTracker(m);
       let extra = "";
       if (window.AR3D) {
@@ -150,6 +153,7 @@ $("btn-reg").addEventListener("click", () => {
         const info = AR3D.setGrid(r, proc.width, proc.height);
         extra = ` · câmera a ~${Math.round(info.distM * 100)} cm do tapete`;
       }
+      setMenu(false);                 // libera a tela para ver os monstros
       setStatus(`Cadastro OK em ${dt} ms: 14 zonas (câmera ${video.videoWidth}×${video.videoHeight})${extra}. Coloque cartas na sua metade.`, "ok");
     } else {
       setStatus(`Não deu (${r.error}). Dicas: sua metade inteira e vazia na tela, sem reflexo de luz forte. Tente de novo.`, "bad");
@@ -157,6 +161,8 @@ $("btn-reg").addEventListener("click", () => {
     m.delete(); updateButtons();
   }, 30);
 });
+function setMenu(open) { $("panel").hidden = !open; $("btn-menu").setAttribute("aria-expanded", String(open)); $("btn-menu").textContent = open ? "✕ Fechar menu" : "☰ Menu"; }
+$("btn-menu").addEventListener("click", () => setMenu($("panel").hidden));
 $("btn-zones").addEventListener("click", () => { showZones = !showZones; $("btn-zones").textContent = "Zonas: " + (showZones ? "ligadas" : "desligadas"); });
 $("btn-save").addEventListener("click", () => {
   const c = document.createElement("canvas"); c.width = video.videoWidth; c.height = video.videoHeight;
@@ -289,7 +295,7 @@ function loop(t) {
   if (t - lastProc > 110) {                 // ~9 leituras por segundo
     const t0 = performance.now(); processFrame(); const dt = performance.now() - t0;
     fps = 0.8 * fps + 0.2 * (1000 / Math.max(110, t - lastProc)); lastProc = t;
-    if (!processFrame.lastMsg || t - processFrame.lastMsg > 1000) { processFrame.lastMsg = t; setStatus(`Cadastrado · leitura ${dt.toFixed(0)} ms/quadro · ${fps.toFixed(1)} leituras/s`, "ok"); }
+    if (lost < 3 && (!processFrame.lastMsg || t - processFrame.lastMsg > 1000)) { processFrame.lastMsg = t; setStatus(`Cadastrado · leitura ${dt.toFixed(0)} ms/quadro · ${fps.toFixed(1)} leituras/s`, "ok"); }
   }
   const vm = viewMap();
   for (const [k, z] of Object.entries(curZones)) {

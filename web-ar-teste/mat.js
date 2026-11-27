@@ -304,41 +304,62 @@ function grayOf(rgba, w) {
   if (w && g.cols !== w) { const s = new cv.Mat(); cv.resize(g, s, new cv.Size(w, Math.round((g.rows * w) / g.cols)), 0, 0, cv.INTER_AREA); g.delete(); return s; }
   return g;
 }
-const TRACK_W = 640;
-function makeTracker(rgba) {
-  const g = grayOf(rgba, TRACK_W), orb = new cv.ORB(1200), kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
-  orb.detectAndCompute(g, none, kp, des);
-  const pts = []; for (let i = 0; i < kp.size(); i++) { const p = kp.get(i).pt; pts.push([p.x, p.y]); }
-  g.delete(); none.delete(); kp.delete();
-  return { orb, des, pts, k: rgba.cols / TRACK_W, matcher: new cv.BFMatcher(cv.NORM_HAMMING, false) };
-}
-/** Devolve a homografia (9 números) do quadro do cadastro para o quadro atual, em pixels de processamento, ou null. */
-function trackFrame(tr, rgba) {
+let TRACK_W = 480, TRACK_FEATS = 700;   // leve o bastante para o celular (medido: ver relatório 12)
+const MAX_KEYS = 6;
+
+function describe(tr, rgba) {
   const g = grayOf(rgba, TRACK_W), kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
   tr.orb.detectAndCompute(g, none, kp, des);
-  let H = null, inliers = 0;
-  if (des.rows >= 20 && tr.des.rows >= 20) {
-    const mv = new cv.DMatchVectorVector(); tr.matcher.knnMatch(des, tr.des, mv, 2);
-    const src = [], dst = [];
-    for (let i = 0; i < mv.size(); i++) {
-      const m = mv.get(i);
-      if (m.size() === 2) {
-        const a = m.get(0), b = m.get(1);
-        if (a.distance < 0.8 * b.distance) { const r = tr.pts[a.trainIdx], c = kp.get(a.queryIdx).pt; src.push(r[0] * tr.k, r[1] * tr.k); dst.push(c.x * tr.k, c.y * tr.k); }
-      }
-      m.delete();
-    }
-    mv.delete();
-    if (src.length >= 40) {
-      const sM = cv.matFromArray(src.length / 2, 1, cv.CV_32FC2, src), dM = cv.matFromArray(dst.length / 2, 1, cv.CV_32FC2, dst), mask = new cv.Mat();
-      const Hm = cv.findHomography(sM, dM, cv.RANSAC, 4 * tr.k, mask);
-      for (let i = 0; i < mask.rows; i++) inliers += mask.data[i] ? 1 : 0;
-      if (!Hm.empty() && inliers >= 30) H = Array.from(Hm.data64F);
-      Hm.delete(); sM.delete(); dM.delete(); mask.delete();
-    }
+  const pts = []; for (let i = 0; i < kp.size(); i++) { const p = kp.get(i).pt; pts.push([p.x * tr.k, p.y * tr.k]); }
+  g.delete(); none.delete(); kp.delete();
+  return { des, pts };
+}
+function matchH(tr, a, b) {           // homografia a -> b (pixels de processamento) ou null
+  if (a.des.rows < 20 || b.des.rows < 20) return null;
+  const mv = new cv.DMatchVectorVector(); tr.matcher.knnMatch(b.des, a.des, mv, 2);
+  const src = [], dst = [];
+  for (let i = 0; i < mv.size(); i++) {
+    const m = mv.get(i);
+    if (m.size() === 2) { const x = m.get(0), y = m.get(1); if (x.distance < 0.8 * y.distance) { const p = a.pts[x.trainIdx], q = b.pts[x.queryIdx]; src.push(p[0], p[1]); dst.push(q[0], q[1]); } }
+    m.delete();
   }
-  g.delete(); kp.delete(); des.delete(); none.delete();
-  return H ? { H, inliers } : null;
+  mv.delete();
+  if (src.length < 40) return null;
+  const sM = cv.matFromArray(src.length / 2, 1, cv.CV_32FC2, src), dM = cv.matFromArray(dst.length / 2, 1, cv.CV_32FC2, dst), mask = new cv.Mat();
+  const Hm = cv.findHomography(sM, dM, cv.RANSAC, 4 * tr.k, mask);
+  let inl = 0; for (let i = 0; i < mask.rows; i++) inl += mask.data[i] ? 1 : 0;
+  const H = !Hm.empty() && inl >= 25 ? Array.from(Hm.data64F) : null;
+  Hm.delete(); sM.delete(); dM.delete(); mask.delete();
+  return H ? { H, inliers: inl } : null;
 }
 
-if (typeof module !== "undefined") module.exports = { makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+/** Rastreador: o quadro do cadastro + "quadros-chave" de outros ângulos, cada um com a sua homografia
+ *  conhecida em relação ao cadastro. Olhando de lado, o quadro atual casa com o quadro-chave mais parecido. */
+function makeTracker(rgba) {
+  const tr = { orb: new cv.ORB(TRACK_FEATS), k: rgba.cols / TRACK_W, matcher: new cv.BFMatcher(cv.NORM_HAMMING, false), keys: [] };
+  const d = describe(tr, rgba);
+  tr.ref = { ...d, H: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
+  tr.refCount = d.pts.length;
+  tr.des = d.des;                      // compatibilidade (liberação de memória no app)
+  return tr;
+}
+function trackFrame(tr, rgba) {
+  const cur = describe(tr, rgba);
+  let best = null;
+  const tryKey = (key) => {
+    const r = matchH(tr, key, cur); if (!r) return;
+    const H = mul3(r.H, key.H);        // cadastro -> chave -> atual
+    if (!best || r.inliers > best.inliers) best = { H, inliers: r.inliers, key };
+  };
+  tryKey(tr.ref);
+  if (!best || best.inliers < 80) for (let i = tr.keys.length - 1; i >= 0 && (!best || best.inliers < 80); i--) tryKey(tr.keys[i]);
+  if (best && best.inliers < 80 && best.inliers >= 40) {
+    // ângulo novo, mas ainda confiável: memoriza este quadro como chave
+    tr.keys.push({ des: cur.des, pts: cur.pts, H: best.H });
+    if (tr.keys.length > MAX_KEYS) tr.keys.shift().des.delete();
+  } else cur.des.delete();
+  return best ? { H: best.H, inliers: best.inliers, keys: tr.keys.length } : null;
+}
+function freeTracker(tr) { tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
+
+if (typeof module !== "undefined") module.exports = { freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
