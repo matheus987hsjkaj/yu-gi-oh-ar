@@ -34,22 +34,85 @@ window.onOpenCvLoaded = async function () {
 };
 
 // ---------- câmera ----------
+// Lente: o usuário pode escolher outra câmera traseira (ex.: grande-angular 0.6x) ou usar zoom < 1
+// quando o aparelho permite. O campo de visão (FOV) usado na pose 3D acompanha a escolha.
+const HFOV_MAIN = 68;               // lente principal (estimativa)
+const HFOV_ULTRA = 100;             // grande-angular 0.6x (estimativa)
+let stream = null, loopStarted = false;
+const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
+
+async function openCamera(deviceId) {
+  if (stream) for (const t of stream.getTracks()) t.stop();
+  const video_c = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } };
+  stream = await navigator.mediaDevices.getUserMedia({ video: { ...video_c, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
+  video.srcObject = stream; await video.play();
+  camReady = true;
+  await refreshCameraUI();
+}
+
+async function refreshCameraUI() {
+  const sel = $("cam-pick"), zoom = $("cam-zoom"), lens = $("cam-lens");
+  const track = stream && stream.getVideoTracks()[0];
+  const cur = track && track.getSettings ? track.getSettings().deviceId : null;
+  let cams = [];
+  try { cams = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput"); } catch (e) {}
+  sel.textContent = "";
+  cams.forEach((d, i) => { const o = document.createElement("option"); o.value = d.deviceId; o.textContent = "Câmera: " + (d.label || "câmera " + (i + 1)); sel.append(o); });
+  if (cur) sel.value = cur;
+  sel.hidden = cams.length < 2;
+  // zoom (alguns aparelhos aceitam valores abaixo de 1 = grande-angular)
+  const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  if (caps.zoom) {
+    zoom.min = caps.zoom.min; zoom.max = Math.min(caps.zoom.max, 2); zoom.step = caps.zoom.step || 0.1;
+    zoom.value = track.getSettings().zoom || 1; $("zoom-box").hidden = false; showZoom();
+  } else $("zoom-box").hidden = true;
+  const saved = store.get("lente-" + (cur || "padrao"));
+  lens.value = saved || (/wide|ultra|grande|0\.6/i.test(sel.selectedOptions[0]?.textContent || "") ? "ultra" : "main");
+  applyFov();
+}
+function showZoom() { $("zoom-val").textContent = Number($("cam-zoom").value).toFixed(1) + "x"; }
+function applyFov() {
+  const z = $("zoom-box").hidden ? 1 : Number($("cam-zoom").value) || 1;
+  const base = $("cam-lens").value === "ultra" ? HFOV_ULTRA : HFOV_MAIN;
+  // zoom muda a distância focal: tan(fov/2) / zoom
+  const fov = (2 * Math.atan(Math.tan((base * Math.PI) / 360) / z) * 180) / Math.PI;
+  if (window.AR3D && AR3D.setHFOV) AR3D.setHFOV(fov);
+  return fov;
+}
+function needReregister(msg) {
+  if (reg && window.AR3D) for (const k of Object.keys(reg.zones)) AR3D.remove(k, true);
+  reg = null; curZones = null; readZones = null; updateButtons();
+  setStatus(msg + " Cadastre a sua metade de novo.", "warn");
+}
+
 $("btn-start").addEventListener("click", async () => {
   $("help").hidden = true;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false,
-    });
-    video.srcObject = stream; await video.play();
-    camReady = true;
+    await openCamera(store.get("camera") || null);
     try { if ("wakeLock" in navigator) await navigator.wakeLock.request("screen"); } catch (e) {}
     setStatus(cvReady ? "Pronto. Com a sua metade vazia, toque em Cadastrar." : "Câmera ok. Aguardando a visão computacional…", cvReady ? "ok" : "warn");
     updateButtons();
-    requestAnimationFrame(loop);
+    if (!loopStarted) { loopStarted = true; requestAnimationFrame(loop); }
   } catch (e) {
+    if (store.get("camera")) { store.set("camera", ""); }   // câmera salva sumiu: tenta a padrão na próxima
     $("help").hidden = false;
     setStatus("Não consegui abrir a câmera: " + e.name + ". Permita o acesso à câmera para este site.", "bad");
   }
+});
+$("cam-pick").addEventListener("change", async (e) => {
+  try { await openCamera(e.target.value); store.set("camera", e.target.value); needReregister("Câmera trocada."); }
+  catch (err) { setStatus("Essa câmera não abriu (" + err.name + "). Escolha outra.", "bad"); }
+});
+$("cam-zoom").addEventListener("input", () => showZoom());
+$("cam-zoom").addEventListener("change", async () => {
+  const track = stream && stream.getVideoTracks()[0];
+  try { await track.applyConstraints({ advanced: [{ zoom: Number($("cam-zoom").value) }] }); } catch (e) {}
+  applyFov(); needReregister("Zoom alterado.");
+});
+$("cam-lens").addEventListener("change", () => {
+  const cur = stream && stream.getVideoTracks()[0].getSettings().deviceId;
+  store.set("lente-" + (cur || "padrao"), $("cam-lens").value);
+  applyFov(); needReregister("Lente alterada.");
 });
 
 function updateButtons() {

@@ -184,6 +184,9 @@ export function action(name, key) {
   play(slot, name); return true;
 }
 
+/** Campo de visão horizontal da lente em uso (graus). Vale a partir do próximo cadastro/atualização. */
+export function setHFOV(deg) { HFOV = deg; }
+
 export function liveCount() { return Object.keys(live).length; }
 
 function fitScale(model) {
