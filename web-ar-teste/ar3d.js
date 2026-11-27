@@ -10,6 +10,10 @@ import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
+// Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
+// A maior medida no chão vira ~1,2× o comprimento da carta (86 mm) e a altura fica limitada.
+const CARD_L_M = 0.086, BASE_FOOT = 1.2, MAX_H_M = 0.10;
+let sizeFactor = parseFloat(new URLSearchParams(location.search).get("tam") || "1");
 const params = new URLSearchParams(location.search);
 let HFOV = parseFloat(params.get("fov") || "68");
 const MODEL_BASE = params.get("modelos") || "../content/modelos-teste/";
@@ -132,6 +136,8 @@ export async function summon(key, modelId, position) {
   try { gltf = await preload(modelId); } catch (e) { return; }
   if (live[key] !== slot) return;                                           // foi removido enquanto carregava
   const obj = cloneSkinned(gltf.scene);
+  slot.baseScale = fitScale(gltf.scene);
+  obj.scale.setScalar(slot.baseScale * sizeFactor);
   slot.obj = obj; slot.root.add(obj);
   slot.mixer = new THREE.AnimationMixer(obj); slot.actions = {};
   for (const c of gltf.animations) slot.actions[c.name] = slot.mixer.clipAction(c);
@@ -173,6 +179,23 @@ export function action(name, key) {
 }
 
 export function liveCount() { return Object.keys(live).length; }
+
+function fitScale(model) {
+  if (model.userData.fitScale) return model.userData.fitScale;
+  const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+  const foot = Math.max(size.x, size.z, 1e-3), hgt = Math.max(size.y, 1e-3);
+  const s = Math.min((CARD_L_M * BASE_FOOT) / foot, MAX_H_M / hgt);
+  model.userData.fitScale = s;
+  return s;
+}
+
+/** Ajuste de tamanho pelo jogador (1 = padrão). Aplica nos monstros já em campo. */
+export function setSize(f) {
+  sizeFactor = Math.min(3, Math.max(0.3, f));
+  for (const sl of Object.values(live)) if (sl.obj) sl.obj.scale.setScalar(sl.baseScale * sizeFactor);
+  return sizeFactor;
+}
+export function getSize() { return sizeFactor; }
 
 function tick() {
   const d = clock.getDelta();

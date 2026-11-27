@@ -54,6 +54,8 @@
     <button id="btn-attack" disabled>Atacar</button>
     <button id="btn-damage" disabled>Dano</button>
     <button id="btn-destroy" disabled>Destruir</button>
+    <button id="btn-smaller" aria-label="Diminuir os monstros">Tamanho −</button>
+    <button id="btn-bigger" aria-label="Aumentar os monstros">Tamanho +</button>
   </div>
   <div id="status">Carregando a visão computacional (≈10 MB, só na primeira vez)…</div>
 </div>
@@ -92,6 +94,9 @@
     if (pick) sel.value = pick;
   };
   fill();
+  const sizeMsg = (f) => { document.getElementById("status").textContent = `Tamanho dos monstros: ${Math.round(f * 100)}% do padrão (≈ ${Math.round(f * 1.2 * 10) / 10}× a carta).`; };
+  document.getElementById("btn-smaller").addEventListener("click", () => sizeMsg(AR3D.setSize(AR3D.getSize() / 1.15)));
+  document.getElementById("btn-bigger").addEventListener("click", () => sizeMsg(AR3D.setSize(AR3D.getSize() * 1.15)));
   document.getElementById("model-files").addEventListener("change", (e) => {
     const ids = AR3D.addFiles(e.target.files);
     fill(ids[0]);

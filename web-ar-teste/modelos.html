@@ -88,16 +88,17 @@ async function load(m) {
   catch (e) { document.getElementById("msg").textContent = "Não consegui carregar " + m.name + " (" + e.message + ")"; return; }
   const dt = performance.now() - t0;
   current = gltf.scene; scene.add(current);
+  // mesmo tamanho do jogo: maior medida no chão ≈ 1,2× a carta (86 mm), altura até 10 cm
+  { const sz = new THREE.Box3().setFromObject(current).getSize(new THREE.Vector3());
+    current.scale.setScalar(Math.min(0.086 * 1.2 / Math.max(sz.x, sz.z, 1e-3), 0.10 / Math.max(sz.y, 1e-3))); }
   mixer = new THREE.AnimationMixer(current); actions = {};
   for (const clip of gltf.animations) actions[clip.name] = mixer.clipAction(clip);
   mixer.addEventListener("finished", (e) => { const n = e.action.getClip().name; if (n !== "Destroy") play("Idle"); });
   let tris = 0; current.traverse((o) => { if (o.isMesh) tris += (o.geometry.index ? o.geometry.index.count : o.geometry.attributes.position.count) / 3; });
   const box = new THREE.Box3().setFromObject(current), size = box.getSize(new THREE.Vector3());
-  // enquadramento automático: cabe o monstro inteiro, seja comprido ou alto
-  const r = Math.max(size.x, size.y, size.z, 0.09) * 0.75, c = box.getCenter(new THREE.Vector3());
-  controls.target.copy(c);
-  const dist = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) * 1.05;
-  camera.position.copy(c).add(new THREE.Vector3(0.55, 0.45, 0.7).normalize().multiplyScalar(dist));
+  // enquadramento fixo: todos os monstros têm o tamanho padrão do jogo (~1,2× a carta)
+  controls.target.set(0, 0.04, 0);
+  camera.position.set(0.13, 0.15, 0.2);
   document.getElementById("info").innerHTML = "";
   for (const line of [m.name, `${Math.round(tris).toLocaleString("pt-BR")} triângulos`, `altura ${(size.y * 100).toFixed(1)} cm`, `carregou em ${Math.round(dt)} ms`]) {
     const d = document.createElement("div"); d.textContent = line; document.getElementById("info").append(d);
