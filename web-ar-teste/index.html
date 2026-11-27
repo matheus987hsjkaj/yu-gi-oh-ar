@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Teste de AR — Yu-Gi-Oh! na mesa</title>
+<style>
+  :root { color-scheme: dark; --bg:#05080c; --fg:#e8eef5; --muted:#93a3b3; --you:#36c2ff; --ok:#3ddc84; --warn:#f2c14e; --bad:#ff5a6e; }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  #stage { position: fixed; inset: 0; }
+  video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+  video { object-fit: cover; }
+  #top { position: fixed; top: 0; left: 0; right: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+         padding: calc(8px + env(safe-area-inset-top,0px)) max(12px, env(safe-area-inset-right,0px)) 8px max(12px, env(safe-area-inset-left,0px));
+         background: linear-gradient(#000c, #0000); z-index: 5; }
+  button { appearance: none; border: 1px solid #ffffff33; background: #0b141dcc; color: var(--fg); border-radius: 10px; padding: 10px 12px; font: 600 14px system-ui, sans-serif; }
+  button.primary { background: #0f6fa0e6; border-color: #36c2ff; }
+  button:disabled { opacity: .45; }
+  #status { flex: 1 1 100%; font-size: 13px; color: var(--muted); min-height: 1.2em; }
+  #status.ok { color: var(--ok); } #status.warn { color: var(--warn); } #status.bad { color: var(--bad); }
+  #lp { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 8px max(12px, env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(12px, env(safe-area-inset-left,0px));
+        background: linear-gradient(#0000, #000c); z-index: 5; font-variant-numeric: tabular-nums; }
+  #lp b { font-size: 26px; letter-spacing: .02em; } #lp .opp { color: #ff8a98; } #lp .me { color: var(--you); }
+  #lp small { color: var(--muted); display: block; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; }
+  #help { position: fixed; inset: 0; display: grid; place-items: center; background: #000d; z-index: 10; padding: 24px; }
+  #help .card { max-width: 520px; background: #0e1620; border: 1px solid #ffffff22; border-radius: 16px; padding: 18px; line-height: 1.5; }
+  #help h1 { font-size: 18px; margin: 0 0 8px; } #help ol { padding-left: 20px; margin: 8px 0 14px; } #help li { margin: 4px 0; }
+  #help p { color: var(--muted); font-size: 13px; margin: 6px 0; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="video" playsinline muted></video>
+  <canvas id="overlay"></canvas>
+</div>
+
+<div id="top">
+  <button id="btn-reg" class="primary" disabled>Cadastrar minha metade</button>
+  <button id="btn-zones" disabled>Zonas: ligadas</button>
+  <button id="btn-save" disabled>Salvar foto p/ diagnóstico</button>
+  <div id="status">Carregando a visão computacional (≈10 MB, só na primeira vez)…</div>
+</div>
+
+<div id="lp">
+  <div class="me"><small>Você</small><b id="lp-me">8000</b></div>
+  <div class="opp" style="text-align:right"><small>Oponente</small><b id="lp-opp">8000</b></div>
+</div>
+
+<div id="help">
+  <div class="card">
+    <h1>Teste de AR na mesa — versão 0.1</h1>
+    <ol>
+      <li>Apoie o celular (suporte, pilha de livros) do <b>seu lado</b> da mesa, inclinado, com <b>a sua metade do tapete inteira</b> na tela.</li>
+      <li>Deixe a sua metade <b>vazia</b> e evite luz batendo direto no tapete.</li>
+      <li>Toque em <b>Cadastrar minha metade</b>. As 14 zonas aparecem em verde.</li>
+      <li>Coloque cartas nas suas zonas: monstros ganham um holograma (em pé = ataque, deitado = defesa); magias/armadilhas, um painel.</li>
+    </ol>
+    <p>Esta versão ainda <b>não identifica qual carta é</b> e assume o celular <b>parado</b>. Se mexer o celular, cadastre de novo.</p>
+    <p>Se o cadastro falhar, toque em <b>Salvar foto p/ diagnóstico</b> e me mande a imagem.</p>
+    <button id="btn-start" class="primary" style="width:100%;margin-top:8px">Abrir a câmera</button>
+  </div>
+</div>
+
+<script src="mat.js"></script>
+<script src="app.js"></script>
+<script src="lib/opencv-4.10.0.js" async onload="onOpenCvLoaded()"></script>
+</body>
+</html>

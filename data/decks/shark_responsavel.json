@@ -1,0 +1,271 @@
+{
+ "deck": "Shark do responsável",
+ "source": "fotos 2026-11-26 (tests/datasets/2026-11-26-deck-shark, -fotos-cartas)",
+ "note": "Lista de cartas DISTINTAS (quantidades não confirmadas). Main + Extra Deck completos segundo as fotos de 2026-11-26.",
+ "cards": [
+  {
+   "passcode": 61496006,
+   "name": "Abyss Shark",
+   "type": "Effect Monster",
+   "confirmed_by": "arte (SIFT, 21 pontos)"
+  },
+  {
+   "passcode": 32278723,
+   "name": "Aqua Jet Surface",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT, 133 pontos)"
+  },
+  {
+   "passcode": 14558127,
+   "name": "Ash Blossom & Joyous Spring",
+   "type": "Tuner Monster",
+   "confirmed_by": "arte (SIFT, 46 pontos)"
+  },
+  {
+   "passcode": 7150545,
+   "name": "Buzzsaw Shark",
+   "type": "Effect Monster",
+   "confirmed_by": "arte (SIFT, 16 pontos)"
+  },
+  {
+   "passcode": 98881700,
+   "name": "Crystal Shark",
+   "type": "Effect Monster",
+   "confirmed_by": "arte (SIFT, 19 pontos)"
+  },
+  {
+   "passcode": 40366667,
+   "name": "Dominus Impulse",
+   "type": "Trap Card",
+   "confirmed_by": "arte (SIFT, 77 pontos)"
+  },
+  {
+   "passcode": 81096431,
+   "name": "Drake Shark",
+   "type": "Effect Monster",
+   "confirmed_by": "nome legível na foto"
+  },
+  {
+   "passcode": 6180710,
+   "name": "Dream Shark",
+   "type": "Effect Monster",
+   "confirmed_by": "arte (SIFT, 21 pontos)"
+  },
+  {
+   "passcode": 35726888,
+   "name": "Foolish Burial Goods",
+   "type": "Spell Card",
+   "confirmed_by": "nome legível na foto"
+  },
+  {
+   "passcode": 98829635,
+   "name": "Forbidden Crown",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT, 17 pontos)"
+  },
+  {
+   "passcode": 67630394,
+   "name": "Full Armored Dark Knight Lancer",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto individual (exp. 04)"
+  },
+  {
+   "passcode": 39733924,
+   "name": "Full-Armored Xyz",
+   "type": "Trap Card",
+   "confirmed_by": "nome legível na foto"
+  },
+  {
+   "passcode": 23536866,
+   "name": "Gazer Shark",
+   "type": "Effect Monster",
+   "confirmed_by": "nome legível na foto"
+  },
+  {
+   "passcode": 87890143,
+   "name": "Generation Force",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT, 15 pontos)"
+  },
+  {
+   "passcode": 73642296,
+   "name": "Ghost Belle & Haunted Mansion",
+   "type": "Tuner Monster",
+   "confirmed_by": "arte (SIFT, 47 pontos)"
+  },
+  {
+   "passcode": 90315086,
+   "name": "Hydrojet Shark",
+   "type": "Effect Monster",
+   "confirmed_by": "arte (SIFT, 15 pontos)"
+  },
+  {
+   "passcode": 84192580,
+   "name": "Mulcharmy Purulia",
+   "type": "Effect Monster",
+   "confirmed_by": "arte (SIFT, 59 pontos)"
+  },
+  {
+   "passcode": 34876719,
+   "name": "N.As.H. Knight",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto individual (exp. 04)"
+  },
+  {
+   "passcode": 2419596,
+   "name": "Number 101: Silent Honor ARK - Soul Asylum",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto individual (exp. 04)"
+  },
+  {
+   "passcode": 7628844,
+   "name": "Number C32: Shark Drake LeVeiss",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto individual (exp. 04)"
+  },
+  {
+   "passcode": 68663427,
+   "name": "Reincarnation Unveiling Mail",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT, 102 pontos)"
+  },
+  {
+   "passcode": 7477101,
+   "name": "Seventh Tachyon",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT, 41 pontos)"
+  },
+  {
+   "passcode": 31059809,
+   "name": "Silent Sea Nettle",
+   "type": "Effect Monster",
+   "confirmed_by": "nome legível na foto"
+  },
+  {
+   "passcode": 55697723,
+   "name": "Surfacing Big Jaws",
+   "type": "Effect Monster",
+   "confirmed_by": "arte (SIFT, 64 pontos)"
+  },
+  {
+   "passcode": 45943123,
+   "name": "Torpedo Takedown",
+   "type": "Spell Card",
+   "confirmed_by": "nome legível na foto"
+  },
+  {
+   "passcode": 96004535,
+   "name": "Unbreakable Xyz Barrier",
+   "type": "Trap Card",
+   "confirmed_by": "arte (SIFT, 147 pontos)"
+  },
+  {
+   "passcode": 613013,
+   "name": "Veiss Shark",
+   "type": "Effect Monster",
+   "confirmed_by": "arte (SIFT, 29 pontos)"
+  },
+  {
+   "passcode": 80534031,
+   "name": "Virtue Stream",
+   "type": "Trap Card",
+   "confirmed_by": "arte (SIFT, 17 pontos)"
+  },
+  {
+   "passcode": 31398842,
+   "name": "Xyz Force",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT, 47 pontos)"
+  },
+  {
+   "passcode": 72355441,
+   "name": "Xyz Gift",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT, 30 pontos)"
+  },
+  {
+   "passcode": 32764863,
+   "name": "Xyz Revive Splash",
+   "type": "Trap Card",
+   "confirmed_by": "arte (SIFT, 18 pontos)"
+  },
+  {
+   "passcode": 23153227,
+   "name": "Seventh Ascension",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT) + nome legível"
+  },
+  {
+   "passcode": 57734012,
+   "name": "Rank-Up-Magic - The Seventh One",
+   "type": "Spell Card",
+   "confirmed_by": "arte (SIFT) + nome legível"
+  },
+  {
+   "passcode": 34293667,
+   "name": "Ice Barrier",
+   "type": "Trap Card",
+   "confirmed_by": "nome em português 'Barreira de Gelo' (API pt)"
+  },
+  {
+   "passcode": 94942656,
+   "name": "Stealth Kragen Spawn",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 12744567,
+   "name": "Number C101: Silent Honor DARK",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 33113958,
+   "name": "LeVirtue Dragon",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 1269512,
+   "name": "Full Armored Utopic Ray Lancer",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 67557908,
+   "name": "Number 4: Stealth Kragen",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 20145685,
+   "name": "Xyz Armor Fortress",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 61374414,
+   "name": "CXyz N.As.Ch. Knight",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 65676461,
+   "name": "Number 32: Shark Drake",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 23672629,
+   "name": "Valiant Shark Lancer",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  },
+  {
+   "passcode": 440556,
+   "name": "Bahamut Shark",
+   "type": "XYZ Monster",
+   "confirmed_by": "foto do Extra Deck (nome legível, conferido na API)"
+  }
+ ]
+}

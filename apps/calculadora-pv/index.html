@@ -1,0 +1,458 @@
+<title>Contador de LP do Duelo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&family=Inter:wght@400;500;600&display=swap">
+<style>
+/* Layout: mesa de duelo vista de cima — metade do oponente (girada 180°) / faixa central / sua metade.
+   Visual único escuro (painel de Duel Disk); cores por jogador. */
+:root{
+  color-scheme: dark;
+  --bg:#0b0f14; --panel:#121a23; --panel2:#18222e; --line:#26323f;
+  --fg:#e8eef5; --muted:#8a99a8;
+  --you:#36c2ff; --opp:#ff5a6e; --gold:#f2c14e;
+  --dmg:#ff4d5e; --heal:#3ddc84;
+  --f-num:"Chakra Petch", "Rajdhani", ui-monospace, monospace;
+  --f-ui:"Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{background:var(--bg);color:var(--fg);font-family:var(--f-ui);margin:0;overflow:hidden;
+  padding-left:max(0px, env(safe-area-inset-left,0px));padding-right:max(0px, env(safe-area-inset-right,0px))}
+.app{height:100%;display:grid;grid-template-rows:1fr auto 1fr;max-width:720px;margin:0 auto}
+.side{display:flex;flex-direction:column;justify-content:center;gap:10px;
+  padding-block:12px;padding-left:max(16px, env(safe-area-inset-left,0px));padding-right:max(16px, env(safe-area-inset-right,0px));
+  position:relative;min-height:0}
+.side.opp{transform:rotate(180deg)}
+.side::after{content:"";position:absolute;inset:6px 10px;border:1px solid var(--line);border-radius:14px;pointer-events:none}
+.side.you{--c:var(--you)} .side.opp{--c:var(--opp)}
+.name-row{display:flex;align-items:center;justify-content:space-between;gap:8px;z-index:1}
+.name{background:transparent;border:0;color:var(--c);font:600 15px var(--f-ui);letter-spacing:.06em;text-transform:uppercase;
+  padding:4px 2px;min-width:0;width:60%}
+.name:focus{outline:1px dashed var(--c);outline-offset:2px}
+.tag{font:500 11px var(--f-ui);color:var(--muted);letter-spacing:.08em;text-transform:uppercase}
+.lp{all:unset;cursor:pointer;display:block;text-align:center;font-family:var(--f-num);font-weight:700;
+  font-size:clamp(64px, 19vw, 132px);line-height:1;color:var(--fg);font-variant-numeric:tabular-nums;z-index:1;
+  text-shadow:0 0 24px color-mix(in srgb, var(--c) 35%, transparent)}
+.lp:focus-visible{outline:2px solid var(--c);outline-offset:6px;border-radius:8px}
+.lp .unit{font-size:.22em;color:var(--muted);margin-left:.2em;letter-spacing:.1em}
+.lp.hit{animation:hit .5s ease} .lp.heal{animation:heal .5s ease}
+@keyframes hit{0%{color:var(--dmg);transform:translateX(0)}20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-3px)}100%{color:var(--fg);transform:none}}
+@keyframes heal{0%{color:var(--heal);transform:scale(1.06)}100%{color:var(--fg);transform:none}}
+.delta{position:absolute;left:50%;top:38%;transform:translateX(-50%);font:700 28px var(--f-num);pointer-events:none;opacity:0;z-index:2}
+.delta.show{animation:floatup 1.1s ease forwards}
+@keyframes floatup{0%{opacity:0;transform:translate(-50%,10px)}15%{opacity:1}100%{opacity:0;transform:translate(-50%,-40px)}}
+.quick{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;z-index:1}
+.btn{appearance:none;border:1px solid var(--line);background:var(--panel);color:var(--fg);border-radius:10px;
+  font:600 15px var(--f-num);padding:11px 0;cursor:pointer;touch-action:manipulation}
+.btn:active{background:var(--panel2)} .btn:focus-visible{outline:2px solid var(--c, var(--gold));outline-offset:2px}
+.btn.minus{color:var(--dmg)} .btn.plus{color:var(--heal)} .btn.half{color:var(--gold)}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--panel);
+  border-block:1px solid var(--line);padding-block:8px;padding-left:max(16px, env(safe-area-inset-left,0px));padding-right:max(16px, env(safe-area-inset-right,0px))}
+.bar .group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.chip{font:500 11px var(--f-ui);letter-spacing:.06em;text-transform:uppercase;padding:5px 9px;border-radius:999px;
+  border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.chip.ok{color:var(--heal);border-color:color-mix(in srgb,var(--heal) 45%,transparent)}
+.chip.warn{color:var(--gold);border-color:color-mix(in srgb,var(--gold) 45%,transparent)}
+.ibtn{appearance:none;border:1px solid var(--line);background:var(--panel2);color:var(--fg);border-radius:9px;
+  font:600 13px var(--f-ui);padding:8px 10px;cursor:pointer}
+.ibtn:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.ibtn:disabled{opacity:.4;cursor:default}
+/* folhas (teclado, histórico, confirmação) */
+.sheet{position:fixed;inset:0;background:color-mix(in srgb, var(--bg) 70%, transparent);display:flex;align-items:flex-end;justify-content:center;z-index:20}
+.sheet .card{width:min(520px,100%);background:var(--panel);border:1px solid var(--line);border-radius:18px 18px 0 0;
+  padding-block:16px calc(16px + env(safe-area-inset-bottom,0px));padding-left:max(16px, env(safe-area-inset-left,0px));padding-right:max(16px, env(safe-area-inset-right,0px));
+  display:flex;flex-direction:column;gap:12px;max-height:85%;overflow:auto}
+.sheet.opp-side{align-items:flex-start} .sheet.opp-side .card{transform:rotate(180deg);border-radius:0 0 18px 18px}
+.sheet h2{margin:0;font:600 14px var(--f-ui);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.entry{font:700 48px var(--f-num);text-align:right;font-variant-numeric:tabular-nums;padding:4px 6px;border-bottom:1px solid var(--line);min-height:60px}
+.entry .who{float:left;font:600 13px var(--f-ui);color:var(--muted);margin-top:22px;letter-spacing:.06em;text-transform:uppercase}
+.pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pad .btn{font-size:22px;padding:14px 0}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.actions .btn{font:700 17px var(--f-ui);padding:15px 0}
+.actions .dmg{background:color-mix(in srgb,var(--dmg) 18%, var(--panel));border-color:color-mix(in srgb,var(--dmg) 50%, transparent)}
+.actions .hl{background:color-mix(in srgb,var(--heal) 16%, var(--panel));border-color:color-mix(in srgb,var(--heal) 45%, transparent)}
+.log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:14px}
+.log li{display:grid;grid-template-columns:1fr auto auto;gap:10px;padding:7px 4px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.log .m{color:var(--dmg);font-family:var(--f-num)} .log .p{color:var(--heal);font-family:var(--f-num)}
+.log .after{color:var(--muted);font-family:var(--f-num);min-width:4.5em;text-align:right}
+.muted{color:var(--muted);font-size:13px;line-height:1.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row input{background:var(--panel2);border:1px solid var(--line);color:var(--fg);border-radius:9px;padding:9px 10px;font:600 16px var(--f-num);width:8em}
+.result{font:700 34px var(--f-num);text-align:center;color:var(--gold);min-height:44px}
+.zero{position:fixed;inset:0;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 82%, transparent);z-index:30;text-align:center;padding:24px}
+.zero b{display:block;font:700 54px var(--f-num);color:var(--dmg);letter-spacing:.04em}
+@media (prefers-reduced-motion: reduce){.lp.hit,.lp.heal,.delta.show{animation:none}}
+@media (max-height:600px){.lp{font-size:clamp(48px,14vh,100px)}.btn{padding:8px 0}}
+</style>
+
+<div class="app" id="app">
+  <section class="side opp" id="side-B" aria-label="Pontos de vida do oponente">
+    <div class="name-row"><input class="name" id="name-B" aria-label="Nome do oponente" maxlength="18"><span class="tag">toque no LP para digitar</span></div>
+    <button class="lp" id="lp-B" aria-label="Digitar valor para o oponente"></button>
+    <div class="delta" id="delta-B"></div>
+    <div class="quick" data-p="B"></div>
+  </section>
+
+  <nav class="bar" aria-label="Controles do duelo">
+    <div class="group">
+      <button class="ibtn" id="undo" title="Desfazer a última alteração">↶ Desfazer</button>
+      <button class="ibtn" id="hist">Histórico</button>
+      <button class="ibtn" id="tools">Moeda / Dado</button>
+      <button class="ibtn" id="snd" aria-pressed="true">Som: ligado</button>
+    </div>
+    <div class="group">
+      <span class="chip" id="sync">Conectando…</span>
+      <button class="ibtn" id="reset">Novo duelo</button>
+    </div>
+  </nav>
+
+  <section class="side you" id="side-A" aria-label="Seus pontos de vida">
+    <div class="name-row"><input class="name" id="name-A" aria-label="Seu nome" maxlength="18"><span class="tag">toque no LP para digitar</span></div>
+    <button class="lp" id="lp-A" aria-label="Digitar valor para você"></button>
+    <div class="delta" id="delta-A"></div>
+    <div class="quick" data-p="A"></div>
+  </section>
+</div>
+
+<div class="sheet" id="sheet-pad" hidden>
+  <div class="card" role="dialog" aria-label="Digitar pontos">
+    <div class="entry"><span class="who" id="pad-who"></span><span id="pad-val">0</span></div>
+    <div class="pad" id="pad"></div>
+    <div class="actions">
+      <button class="btn dmg" id="pad-dmg">− Perder</button>
+      <button class="btn hl" id="pad-heal">+ Ganhar</button>
+    </div>
+    <button class="ibtn" id="pad-close">Fechar</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-hist" hidden>
+  <div class="card" role="dialog" aria-label="Histórico">
+    <h2>Histórico do duelo</h2>
+    <ul class="log" id="log"></ul>
+    <p class="muted" id="log-empty">Nenhuma alteração ainda. Cada dano ou ganho aparece aqui, com o LP resultante.</p>
+    <button class="ibtn" id="hist-close">Fechar</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-tools" hidden>
+  <div class="card" role="dialog" aria-label="Moeda e dado">
+    <h2>Moeda e dado</h2>
+    <div class="result" id="tool-res">—</div>
+    <div class="actions">
+      <button class="btn" id="coin">Lançar moeda</button>
+      <button class="btn" id="die">Rolar dado (1–6)</button>
+    </div>
+    <button class="ibtn" id="tools-close">Fechar</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheet-reset" hidden>
+  <div class="card" role="dialog" aria-label="Novo duelo">
+    <h2>Começar novo duelo?</h2>
+    <p class="muted">Os dois voltam para o LP inicial e o histórico atual é apagado.</p>
+    <div class="row"><label for="start">LP inicial</label><input id="start" type="number" inputmode="numeric" min="100" step="100" value="8000"></div>
+    <div class="actions">
+      <button class="btn" id="reset-no">Cancelar</button>
+      <button class="btn dmg" id="reset-yes">Novo duelo</button>
+    </div>
+  </div>
+</div>
+
+<div class="zero" id="zero" hidden>
+  <div><b id="zero-name"></b><p class="muted">chegou a 0 LP. Confirme quando o duelo terminar.</p>
+    <div class="actions" style="margin-top:12px"><button class="btn" id="zero-back">Voltar (foi engano)</button><button class="btn hl" id="zero-new">Novo duelo</button></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const KEY = "lp-calc-v1";
+  const QUICK = [-100, -500, -1000, "half", +500];
+
+  // ---------- estado ----------
+  const S = { start: 8000, names: { A: "Você", B: "Oponente" }, duelId: "d" + Date.now().toString(36), events: [] };
+  let mode = "local";            // "local" | "sync"
+  let db = null, unsubEv = null, curDuel = null;
+  const shown = { A: null, B: null };
+
+  function loadLocal() {
+    try { const raw = localStorage.getItem(KEY); if (raw) Object.assign(S, JSON.parse(raw)); } catch (e) {}
+  }
+  function saveLocal() {
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  }
+
+  const lpOf = (p) => S.events.filter((e) => e.p === p).reduce((s, e) => s + e.d, S.start);
+
+  // ---------- som (sintetizado na hora; nenhum áudio de terceiros) ----------
+  let actx = null;
+  let muted = false;
+  try { muted = localStorage.getItem(KEY + "-mudo") === "1"; } catch (e) {}
+  function audio() {
+    if (muted) return null;
+    if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
+    if (actx.state === "suspended") actx.resume().catch(() => {});
+    return actx;
+  }
+  function tone(freq, dur, type, vol, delay, toFreq) {
+    const ctx = audio(); if (!ctx) return;
+    const t0 = ctx.currentTime + (delay || 0);
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type || "square"; o.frequency.setValueAtTime(freq, t0);
+    if (toFreq) o.frequency.exponentialRampToValueAtTime(toFreq, t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol || 0.05, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g).connect(ctx.destination); o.start(t0); o.stop(t0 + dur + 0.02);
+  }
+  const sfx = {
+    tick(down, k) { tone(down ? 1250 - 500 * k : 700 + 600 * k, 0.025, "square", 0.03); },
+    hit() { tone(180, 0.28, "sawtooth", 0.07, 0, 60); tone(70, 0.4, "sine", 0.12, 0.01, 45); },
+    heal() { tone(660, 0.14, "triangle", 0.06); tone(880, 0.14, "triangle", 0.06, 0.09); tone(1320, 0.22, "triangle", 0.05, 0.18); },
+    zero() { tone(440, 0.9, "sawtooth", 0.06, 0, 55); tone(220, 1.1, "square", 0.04, 0.15, 40); },
+    tap() { tone(520, 0.03, "square", 0.025); },
+  };
+
+  // ---------- render ----------
+  const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const anim = { A: null, B: null };
+  function setLPText(p, v) {
+    const el = $("lp-" + p);
+    el.textContent = "";
+    el.append(document.createTextNode(String(v)));
+    const u = document.createElement("span"); u.className = "unit"; u.textContent = "LP"; el.append(u);
+  }
+  function showZero(p) {
+    $("zero-name").textContent = S.names[p] || (p === "A" ? "Você" : "Oponente");
+    $("zero").hidden = false;
+  }
+  // Contagem animada: o número corre até o valor novo, com "tic" a cada passo (como no anime).
+  function countTo(p, from, to) {
+    if (anim[p]) cancelAnimationFrame(anim[p].raf);
+    const down = to < from;
+    const dur = reduceMotion ? 0 : Math.min(1600, 400 + Math.abs(to - from) * 0.3);
+    const t0 = performance.now();
+    let lastTick = 0;
+    const step = (now) => {
+      const k = dur ? Math.min(1, (now - t0) / dur) : 1;
+      const eased = 1 - Math.pow(1 - k, 3);
+      setLPText(p, Math.round(from + (to - from) * eased));
+      if (k < 1) {
+        if (now - lastTick > 45) { sfx.tick(down, k); lastTick = now; }
+        anim[p] = { raf: requestAnimationFrame(step) };
+      } else {
+        anim[p] = null;
+        setLPText(p, to);
+        if (to === 0 && from > 0) { sfx.zero(); showZero(p); } else (down ? sfx.hit : sfx.heal)();
+      }
+    };
+    anim[p] = { raf: requestAnimationFrame(step) };
+  }
+  function renderLP(p, animate) {
+    const v = Math.max(0, lpOf(p));
+    const el = $("lp-" + p);
+    const prev = shown[p];
+    if (animate && prev !== null && prev !== v) {
+      el.classList.remove("hit", "heal"); void el.offsetWidth;
+      el.classList.add(v < prev ? "hit" : "heal");
+      const d = $("delta-" + p);
+      d.textContent = (v < prev ? "−" : "+") + Math.abs(v - prev);
+      d.style.color = v < prev ? "var(--dmg)" : "var(--heal)";
+      d.classList.remove("show"); void d.offsetWidth; d.classList.add("show");
+      countTo(p, prev, v);
+    } else if (!anim[p]) {
+      setLPText(p, v);
+    }
+    shown[p] = v;
+  }
+  function renderNames() {
+    for (const p of ["A", "B"]) {
+      const inp = $("name-" + p);
+      if (document.activeElement !== inp) inp.value = S.names[p] || "";
+    }
+  }
+  function renderLog() {
+    const ul = $("log"); ul.textContent = "";
+    const run = { A: S.start, B: S.start };
+    const rows = S.events.map((e) => { run[e.p] += e.d; return { e, after: run[e.p] }; }).reverse();
+    for (const { e, after } of rows) {
+      const li = document.createElement("li");
+      const who = document.createElement("span"); who.textContent = S.names[e.p] || e.p;
+      const d = document.createElement("span"); d.className = e.d < 0 ? "m" : "p"; d.textContent = (e.d < 0 ? "−" : "+") + Math.abs(e.d);
+      const a = document.createElement("span"); a.className = "after"; a.textContent = Math.max(0, after);
+      li.append(who, d, a); ul.append(li);
+    }
+    $("log-empty").hidden = S.events.length > 0;
+    $("undo").disabled = S.events.length === 0;
+  }
+  function render(animate) { renderNames(); renderLP("A", animate); renderLP("B", animate); renderLog(); }
+
+  // ---------- ações ----------
+  async function addEvent(p, d) {
+    d = Math.round(d);
+    if (!d) return;
+    const ev = { p, d, t: Date.now() };
+    if (mode === "sync" && db && curDuel) {
+      try {
+        const ref = db.collection(`duelos/${curDuel}/mov`).doc();
+        S.events = [...S.events, { ...ev, id: ref.id }].sort(byTime); render(true);   // mostra na hora
+        await ref.set(ev);
+        return;
+      } catch (e) { notify("Não deu para sincronizar; salvando só neste aparelho."); goLocal(); }
+    }
+    S.events = [...S.events, { ...ev, id: "l" + ev.t }].sort(byTime); saveLocal(); render(true);
+  }
+  const byTime = (a, b) => a.t - b.t || String(a.id).localeCompare(String(b.id));
+
+  async function undo() {
+    const last = S.events[S.events.length - 1]; if (!last) return;
+    S.events = S.events.slice(0, -1); render(true);
+    if (mode === "sync" && db && curDuel) {
+      try { await db.doc(`duelos/${curDuel}/mov/${last.id}`).delete(); } catch (e) { notify("Não deu para desfazer na nuvem."); }
+    } else saveLocal();
+  }
+
+  async function newDuel(start) {
+    const old = curDuel, oldEvents = S.events;
+    S.start = start; S.duelId = "d" + Date.now().toString(36); S.events = [];
+    shown.A = shown.B = null; render(false);
+    if (mode === "sync" && db) {
+      try {
+        await db.doc("config/atual").set({ duelId: S.duelId, start: S.start, names: { ...S.names } });
+        // limpa as jogadas do duelo anterior (uma de cada vez)
+        if (old) for (const e of oldEvents) { try { await db.doc(`duelos/${old}/mov/${e.id}`).delete(); } catch (x) { break; } }
+      } catch (e) { notify("Não deu para iniciar na nuvem; seguindo neste aparelho."); goLocal(); }
+    } else saveLocal();
+  }
+
+  let nameTimer = null;
+  function onName(p, v) {
+    S.names[p] = v.slice(0, 18);
+    renderLog();
+    clearTimeout(nameTimer);
+    nameTimer = setTimeout(async () => {
+      if (mode === "sync" && db) {
+        try { await db.doc("config/atual").set({ duelId: curDuel || S.duelId, start: S.start, names: { ...S.names } }); } catch (e) {}
+      } else saveLocal();
+    }, 700);
+  }
+
+  // ---------- sincronização (opcional) ----------
+  function setChip(text, cls) { const c = $("sync"); c.textContent = text; c.className = "chip " + (cls || ""); }
+  function goLocal() {
+    mode = "local"; if (unsubEv) { unsubEv(); unsubEv = null; }
+    setChip("Só neste aparelho", ""); saveLocal();
+  }
+  function subscribeDuel(id) {
+    if (unsubEv) unsubEv();
+    curDuel = id;
+    unsubEv = db.collection(`duelos/${id}/mov`).onSnapshot((qs) => {
+      S.events = qs.docs.map((d) => ({ id: d.id, ...d.data() })).filter((e) => (e.p === "A" || e.p === "B") && Number.isFinite(e.d)).sort(byTime);
+      render(true);
+    }, () => { notify("A sincronização caiu; seguindo neste aparelho."); goLocal(); });
+  }
+  async function startSync() {
+    let cap = null;
+    try { cap = window.claude && window.claude.use ? await window.claude.use("db") : null; } catch (e) { cap = null; }
+    if (!cap) { goLocal(); return; }
+    db = cap; mode = "sync";
+    const timer = setTimeout(() => setChip("Sem conexão — tentando…", "warn"), 10000);
+    db.doc("config/atual").onSnapshot((snap) => {
+      if (!snap.metadata.fromCache) clearTimeout(timer);
+      const c = snap.exists ? snap.data() : null;
+      if (c) {
+        if (Number.isFinite(c.start)) S.start = c.start;
+        if (c.names && typeof c.names === "object") S.names = { A: String(c.names.A ?? S.names.A), B: String(c.names.B ?? S.names.B) };
+        if (typeof c.duelId === "string" && /^[a-z0-9]{2,24}$/i.test(c.duelId) && c.duelId !== curDuel) { shown.A = shown.B = null; S.events = []; subscribeDuel(c.duelId); }
+      } else if (!curDuel) {
+        S.events = []; shown.A = shown.B = null;
+        subscribeDuel(S.duelId);
+        db.doc("config/atual").set({ duelId: S.duelId, start: S.start, names: { ...S.names } }).catch(() => {});
+      }
+      setChip("Sincronizado", "ok");
+      render(false);
+    }, () => goLocal());
+  }
+
+  // ---------- teclado ----------
+  let padP = "A", padV = "";
+  function openPad(p) {
+    padP = p; padV = "";
+    $("pad-who").textContent = S.names[p] || p; $("pad-val").textContent = "0";
+    $("sheet-pad").classList.toggle("opp-side", p === "B");
+    $("sheet-pad").hidden = false;
+  }
+  function padKey(k) {
+    if (k === "⌫") padV = padV.slice(0, -1);
+    else if (padV.length < 6) padV = (padV + k).replace(/^0+/, "");
+    $("pad-val").textContent = padV || "0";
+  }
+
+  // ---------- montagem ----------
+  function build() {
+    for (const box of document.querySelectorAll(".quick")) {
+      const p = box.dataset.p;
+      for (const q of QUICK) {
+        const b = document.createElement("button");
+        b.className = "btn " + (q === "half" ? "half" : q < 0 ? "minus" : "plus");
+        b.textContent = q === "half" ? "½" : (q < 0 ? "−" : "+") + Math.abs(q);
+        b.setAttribute("aria-label", q === "half" ? "Metade do LP" : (q < 0 ? "Perder " : "Ganhar ") + Math.abs(q));
+        b.addEventListener("click", () => addEvent(p, q === "half" ? -Math.ceil(Math.max(0, lpOf(p)) / 2) : q));
+        box.append(b);
+      }
+      $("lp-" + p).addEventListener("click", () => openPad(p));
+      $("name-" + p).addEventListener("input", (e) => onName(p, e.target.value));
+    }
+    for (const k of ["7", "8", "9", "4", "5", "6", "1", "2", "3", "00", "0", "⌫"]) {
+      const b = document.createElement("button"); b.className = "btn"; b.textContent = k;
+      b.addEventListener("click", () => padKey(k)); $("pad").append(b);
+    }
+    $("pad-dmg").addEventListener("click", () => { const v = +padV || 0; $("sheet-pad").hidden = true; addEvent(padP, -v); });
+    $("pad-heal").addEventListener("click", () => { const v = +padV || 0; $("sheet-pad").hidden = true; addEvent(padP, v); });
+    $("pad-close").addEventListener("click", () => ($("sheet-pad").hidden = true));
+    $("undo").addEventListener("click", undo);
+    const sndLabel = () => { $("snd").textContent = muted ? "Som: desligado" : "Som: ligado"; $("snd").setAttribute("aria-pressed", String(!muted)); };
+    sndLabel();
+    $("snd").addEventListener("click", () => {
+      muted = !muted; sndLabel();
+      try { localStorage.setItem(KEY + "-mudo", muted ? "1" : "0"); } catch (e) {}
+      if (!muted) sfx.tap();
+    });
+    for (const b of document.querySelectorAll("#pad .btn")) b.addEventListener("click", () => sfx.tap());
+    $("hist").addEventListener("click", () => { renderLog(); $("sheet-hist").hidden = false; });
+    $("hist-close").addEventListener("click", () => ($("sheet-hist").hidden = true));
+    $("tools").addEventListener("click", () => ($("sheet-tools").hidden = false));
+    $("tools-close").addEventListener("click", () => ($("sheet-tools").hidden = true));
+    $("coin").addEventListener("click", () => { $("tool-res").textContent = Math.random() < 0.5 ? "Cara" : "Coroa"; });
+    $("die").addEventListener("click", () => { $("tool-res").textContent = String(1 + Math.floor(Math.random() * 6)); });
+    $("reset").addEventListener("click", () => { $("start").value = S.start; $("sheet-reset").hidden = false; });
+    $("reset-no").addEventListener("click", () => ($("sheet-reset").hidden = true));
+    $("reset-yes").addEventListener("click", () => { const v = Math.max(100, Math.min(999999, +$("start").value || 8000)); $("sheet-reset").hidden = true; $("zero").hidden = true; newDuel(v); });
+    $("zero-back").addEventListener("click", () => { $("zero").hidden = true; undo(); });
+    $("zero-new").addEventListener("click", () => { $("zero").hidden = true; $("start").value = S.start; $("sheet-reset").hidden = false; });
+    for (const s of document.querySelectorAll(".sheet")) s.addEventListener("click", (e) => { if (e.target === s) s.hidden = true; });
+    document.addEventListener("keydown", (e) => {
+      if (!$("sheet-pad").hidden) {
+        if (/^[0-9]$/.test(e.key)) padKey(e.key); else if (e.key === "Backspace") padKey("⌫");
+        else if (e.key === "Escape") $("sheet-pad").hidden = true;
+      }
+    });
+    // manter a tela ligada durante o duelo (se o aparelho permitir)
+    document.addEventListener("click", async function wl() {
+      document.removeEventListener("click", wl);
+      try { if ("wakeLock" in navigator) await navigator.wakeLock.request("screen"); } catch (e) {}
+    });
+  }
+  let noteTimer = null;
+  function notify(msg) { setChip(msg, "warn"); clearTimeout(noteTimer); noteTimer = setTimeout(() => setChip(mode === "sync" ? "Sincronizado" : "Só neste aparelho", mode === "sync" ? "ok" : ""), 4000); }
+
+  loadLocal();
+  build();
+  render(false);
+  startSync();
+})();
+</script>

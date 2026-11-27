@@ -1,0 +1,375 @@
+{
+ "source": "Yugipedia (CC BY-SA 4.0): páginas 'Yuya Sakaki' (seção Deck) e 'Reginald Kastle' (seção Decks), lidas em 2026-11-26",
+ "note": "SIM = aparece nas listas de deck do personagem no anime (inclui o deck antigo de Nash e o 'Barian Hope'). As subseções indicam em qual fase do anime.",
+ "cards": {
+  "Odd-Eyes Pendulum Dragon": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship",
+    "Duel Academy",
+    "Friendship Cup",
+    "Friendship Cup Finals",
+    "Performapal",
+    "Pre-Arc League Championship",
+    "The Phantom Knights"
+   ]
+  },
+  "Stargazer Magician": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship",
+    "Duel Academy",
+    "Friendship Cup",
+    "Performapal",
+    "Pre-Arc League Championship"
+   ]
+  },
+  "Timegazer Magician": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship",
+    "Duel Academy",
+    "Friendship Cup",
+    "Friendship Cup Finals",
+    "Performapal",
+    "Pre-Arc League Championship"
+   ]
+  },
+  "Performapal Hip Hippo": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship",
+    "Duel Academy",
+    "Friendship Cup",
+    "Friendship Cup Finals",
+    "Performapal",
+    "Pre-Arc League Championship"
+   ]
+  },
+  "Performapal Silver Claw": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship",
+    "Friendship Cup",
+    "Friendship Cup Finals",
+    "Performapal",
+    "Pre-Arc League Championship"
+   ]
+  },
+  "Performapal Kaleidoscorp": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship",
+    "Pre-Arc League Championship"
+   ]
+  },
+  "Performapal Monkeyboard": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy",
+    "Friendship Cup",
+    "Performapal"
+   ]
+  },
+  "Performapal Skullcrobat Joker": {
+   "group": "yuya",
+   "anime": false,
+   "sections": []
+  },
+  "Performapal Pendulum Sorcerer": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy",
+    "Friendship Cup"
+   ]
+  },
+  "Performapal Trump Witch": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship",
+    "Friendship Cup",
+    "Performapal",
+    "Pre-Arc League Championship"
+   ]
+  },
+  "Performapal Gumgumouton": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy",
+    "Friendship Cup Finals"
+   ]
+  },
+  "Performapal Sword Fish": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy",
+    "Performapal",
+    "Pre-Arc League Championship"
+   ]
+  },
+  "Performapal Lizardraw": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy",
+    "Pre-Arc League Championship"
+   ]
+  },
+  "Performapal Odd-Eyes Unicorn": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy",
+    "Friendship Cup",
+    "Performapal"
+   ]
+  },
+  "Performapal Smile Sorcerer": {
+   "group": "yuya",
+   "anime": false,
+   "sections": []
+  },
+  "Pendulum Call": {
+   "group": "yuya",
+   "anime": false,
+   "sections": []
+  },
+  "Smile World": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy",
+    "Friendship Cup",
+    "Friendship Cup Finals",
+    "Performapal"
+   ]
+  },
+  "Odd-Eyes Fusion": {
+   "group": "yuya",
+   "anime": false,
+   "sections": []
+  },
+  "Performapal Pinch Helper": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship"
+   ]
+  },
+  "Odd-Eyes Rebellion Dragon": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Arc League Championship",
+    "Duel Academy",
+    "Friendship Cup",
+    "Friendship Cup Finals",
+    "Performapal"
+   ]
+  },
+  "Odd-Eyes Absolute Dragon": {
+   "group": "yuya",
+   "anime": false,
+   "sections": []
+  },
+  "Odd-Eyes Vortex Dragon": {
+   "group": "yuya",
+   "anime": false,
+   "sections": []
+  },
+  "Odd-Eyes Meteorburst Dragon": {
+   "group": "yuya",
+   "anime": false,
+   "sections": []
+  },
+  "Odd-Eyes Venom Dragon": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy"
+   ]
+  },
+  "Odd-Eyes Raging Dragon": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy",
+    "The Phantom Knights"
+   ]
+  },
+  "Odd-Eyes Wing Dragon": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy"
+   ]
+  },
+  "Performapal Gatlinghoul": {
+   "group": "yuya",
+   "anime": true,
+   "sections": [
+    "Duel Academy"
+   ]
+  },
+  "Big Jaws": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "As Shark",
+    "Barian Hope",
+    "Original Deck"
+   ]
+  },
+  "Shark Stickers": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "As Shark"
+   ]
+  },
+  "Hammer Shark": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "As Shark"
+   ]
+  },
+  "Double Fin Shark": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "As Shark"
+   ]
+  },
+  "Gazer Shark": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "Ancient Deck"
+   ]
+  },
+  "Saber Shark": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "Ancient Deck",
+    "As Shark",
+    "Original Deck"
+   ]
+  },
+  "Spear Shark": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "Ancient Deck",
+    "As Shark"
+   ]
+  },
+  "Cat Shark": {
+   "group": "shark_nash",
+   "anime": false,
+   "sections": []
+  },
+  "Abyss Shark": {
+   "group": "shark_nash",
+   "anime": false,
+   "sections": []
+  },
+  "Shark Fortress": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "As Shark"
+   ]
+  },
+  "Bahamut Shark": {
+   "group": "shark_nash",
+   "anime": false,
+   "sections": []
+  },
+  "Number 32: Shark Drake": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "As Shark"
+   ]
+  },
+  "Number C32: Shark Drake Veiss": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "As Shark"
+   ]
+  },
+  "Number 73: Abyss Splash": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "Ancient Deck",
+    "As Shark",
+    "Original Deck"
+   ]
+  },
+  "Number C73: Abyss Supra Splash": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "Original Deck"
+   ]
+  },
+  "Number 101: Silent Honor ARK": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "Barian Hope",
+    "Original Deck"
+   ]
+  },
+  "Number C101: Silent Honor DARK": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "Barian Hope",
+    "Original Deck"
+   ]
+  },
+  "Number 47: Nightmare Shark": {
+   "group": "shark_nash",
+   "anime": false,
+   "sections": []
+  },
+  "Number 37: Hope Woven Dragon Spider Shark": {
+   "group": "shark_nash",
+   "anime": false,
+   "sections": []
+  },
+  "Number 94: Crystalzero": {
+   "group": "shark_nash",
+   "anime": true,
+   "sections": [
+    "As Shark"
+   ]
+  },
+  "Rank-Up-Magic Barian's Force": {
+   "group": "shark_nash",
+   "anime": false,
+   "sections": []
+  },
+  "Rank-Up-Magic Doom Double Force": {
+   "group": "shark_nash",
+   "anime": false,
+   "sections": []
+  }
+ }
+}

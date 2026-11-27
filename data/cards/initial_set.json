@@ -1,0 +1,1665 @@
+{
+ "source": "YGOPRODeck API v7 (db.ygoprodeck.com)",
+ "retrieved": "2026-11-26",
+ "note": "Somente metadados. Texto de efeito e imagens não são versionados.",
+ "cards": [
+  {
+   "passcode": 16178681,
+   "name": "Odd-Eyes Pendulum Dragon",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Dragon",
+   "attribute": "DARK",
+   "archetype": "-Eyes Dragon",
+   "level": 7,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 4,
+   "atk": 2500,
+   "def": 2000,
+   "art_ids": [
+    16178681,
+    16178682,
+    16178683
+   ]
+  },
+  {
+   "passcode": 94415058,
+   "name": "Stargazer Magician",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Spellcaster",
+   "attribute": "DARK",
+   "archetype": "Magician",
+   "level": 5,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 1,
+   "atk": 1200,
+   "def": 2400,
+   "art_ids": [
+    94415058
+   ]
+  },
+  {
+   "passcode": 20409757,
+   "name": "Timegazer Magician",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Spellcaster",
+   "attribute": "DARK",
+   "archetype": "Magician",
+   "level": 3,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 8,
+   "atk": 1200,
+   "def": 600,
+   "art_ids": [
+    20409757
+   ]
+  },
+  {
+   "passcode": 41440148,
+   "name": "Performapal Hip Hippo",
+   "group": "yuya",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Beast",
+   "attribute": "EARTH",
+   "archetype": "Performapal",
+   "level": 3,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 800,
+   "def": 800,
+   "art_ids": [
+    41440148
+   ]
+  },
+  {
+   "passcode": 26270847,
+   "name": "Performapal Silver Claw",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Beast",
+   "attribute": "DARK",
+   "archetype": "Performapal",
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 5,
+   "atk": 1800,
+   "def": 800,
+   "art_ids": [
+    26270847
+   ]
+  },
+  {
+   "passcode": 78835747,
+   "name": "Performapal Kaleidoscorp",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Insect",
+   "attribute": "LIGHT",
+   "archetype": "Performapal",
+   "level": 6,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 4,
+   "atk": 100,
+   "def": 2300,
+   "art_ids": [
+    78835747
+   ]
+  },
+  {
+   "passcode": 17330916,
+   "name": "Performapal Monkeyboard",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Beast",
+   "attribute": "EARTH",
+   "archetype": "Performapal",
+   "level": 6,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 1,
+   "atk": 1000,
+   "def": 2400,
+   "art_ids": [
+    17330916
+   ]
+  },
+  {
+   "passcode": 40318957,
+   "name": "Performapal Skullcrobat Joker",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Spellcaster",
+   "attribute": "DARK",
+   "archetype": "Magician",
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 8,
+   "atk": 1800,
+   "def": 100,
+   "art_ids": [
+    40318957
+   ]
+  },
+  {
+   "passcode": 47075569,
+   "name": "Performapal Pendulum Sorcerer",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Spellcaster",
+   "attribute": "EARTH",
+   "archetype": "Performapal",
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 2,
+   "atk": 1500,
+   "def": 800,
+   "art_ids": [
+    47075569
+   ]
+  },
+  {
+   "passcode": 91584698,
+   "name": "Performapal Trump Witch",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Spellcaster",
+   "attribute": "DARK",
+   "archetype": "Performapal",
+   "level": 1,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 4,
+   "atk": 100,
+   "def": 100,
+   "art_ids": [
+    91584698
+   ]
+  },
+  {
+   "passcode": 8384771,
+   "name": "Performapal Gumgumouton",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Beast",
+   "attribute": "EARTH",
+   "archetype": "Performapal",
+   "level": 5,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 1,
+   "atk": 900,
+   "def": 2400,
+   "art_ids": [
+    8384771
+   ]
+  },
+  {
+   "passcode": 15452043,
+   "name": "Performapal Sword Fish",
+   "group": "yuya",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": "Performapal",
+   "level": 2,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 600,
+   "def": 600,
+   "art_ids": [
+    15452043
+   ]
+  },
+  {
+   "passcode": 73130445,
+   "name": "Performapal Lizardraw",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Reptile",
+   "attribute": "EARTH",
+   "archetype": "Performapal",
+   "level": 3,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 6,
+   "atk": 1200,
+   "def": 600,
+   "art_ids": [
+    73130445
+   ]
+  },
+  {
+   "passcode": 86157908,
+   "name": "Performapal Odd-Eyes Unicorn",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Beast",
+   "attribute": "LIGHT",
+   "archetype": "Odd-Eyes",
+   "level": 1,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 8,
+   "atk": 100,
+   "def": 600,
+   "art_ids": [
+    86157908
+   ]
+  },
+  {
+   "passcode": 7799906,
+   "name": "Performapal Smile Sorcerer",
+   "group": "yuya",
+   "type": "Pendulum Effect Monster",
+   "frame_type": "effect_pendulum",
+   "race": "Spellcaster",
+   "attribute": "LIGHT",
+   "archetype": "Performapal",
+   "level": 8,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 1,
+   "atk": 2500,
+   "def": 2000,
+   "art_ids": [
+    7799906
+   ]
+  },
+  {
+   "passcode": 53208660,
+   "name": "Pendulum Call",
+   "group": "yuya",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "Magician",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    53208660
+   ]
+  },
+  {
+   "passcode": 2099841,
+   "name": "Smile World",
+   "group": "yuya",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    2099841
+   ]
+  },
+  {
+   "passcode": 48144509,
+   "name": "Odd-Eyes Fusion",
+   "group": "yuya",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "Odd-Eyes",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    48144509
+   ]
+  },
+  {
+   "passcode": 36415522,
+   "name": "Performapal Pinch Helper",
+   "group": "yuya",
+   "type": "Trap Card",
+   "frame_type": "trap",
+   "race": "Continuous",
+   "attribute": null,
+   "archetype": "Performapal",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    36415522
+   ]
+  },
+  {
+   "passcode": 45627618,
+   "name": "Odd-Eyes Rebellion Dragon",
+   "group": "yuya",
+   "type": "XYZ Pendulum Effect Monster",
+   "frame_type": "xyz_pendulum",
+   "race": "Dragon",
+   "attribute": "DARK",
+   "archetype": "-Eyes Dragon",
+   "level": null,
+   "rank": 7,
+   "link_rating": null,
+   "pendulum_scale": 4,
+   "atk": 3000,
+   "def": 2500,
+   "art_ids": [
+    45627618
+   ]
+  },
+  {
+   "passcode": 16691074,
+   "name": "Odd-Eyes Absolute Dragon",
+   "group": "yuya",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Dragon",
+   "attribute": "WATER",
+   "archetype": "Odd-Eyes",
+   "level": null,
+   "rank": 7,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2800,
+   "def": 2500,
+   "art_ids": [
+    16691074
+   ]
+  },
+  {
+   "passcode": 53262004,
+   "name": "Odd-Eyes Vortex Dragon",
+   "group": "yuya",
+   "type": "Fusion Monster",
+   "frame_type": "fusion",
+   "race": "Dragon",
+   "attribute": "WIND",
+   "archetype": "Odd-Eyes",
+   "level": 7,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2500,
+   "def": 3000,
+   "art_ids": [
+    53262004
+   ]
+  },
+  {
+   "passcode": 80696379,
+   "name": "Odd-Eyes Meteorburst Dragon",
+   "group": "yuya",
+   "type": "Synchro Monster",
+   "frame_type": "synchro",
+   "race": "Dragon",
+   "attribute": "FIRE",
+   "archetype": "Odd-Eyes",
+   "level": 7,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2500,
+   "def": 2000,
+   "art_ids": [
+    80696379
+   ]
+  },
+  {
+   "passcode": 45014450,
+   "name": "Odd-Eyes Venom Dragon",
+   "group": "yuya",
+   "type": "Pendulum Effect Fusion Monster",
+   "frame_type": "fusion_pendulum",
+   "race": "Dragon",
+   "attribute": "DARK",
+   "archetype": "-Eyes Dragon",
+   "level": 10,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 1,
+   "atk": 3300,
+   "def": 2500,
+   "art_ids": [
+    45014450
+   ]
+  },
+  {
+   "passcode": 86238081,
+   "name": "Odd-Eyes Raging Dragon",
+   "group": "yuya",
+   "type": "XYZ Pendulum Effect Monster",
+   "frame_type": "xyz_pendulum",
+   "race": "Dragon",
+   "attribute": "DARK",
+   "archetype": "-Eyes Dragon",
+   "level": null,
+   "rank": 7,
+   "link_rating": null,
+   "pendulum_scale": 1,
+   "atk": 3000,
+   "def": 2500,
+   "art_ids": [
+    86238081
+   ]
+  },
+  {
+   "passcode": 58074177,
+   "name": "Odd-Eyes Wing Dragon",
+   "group": "yuya",
+   "type": "Synchro Pendulum Effect Monster",
+   "frame_type": "synchro_pendulum",
+   "race": "Dragon",
+   "attribute": "DARK",
+   "archetype": "Clear Wing",
+   "level": 8,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": 10,
+   "atk": 3000,
+   "def": 2500,
+   "art_ids": [
+    58074177
+   ]
+  },
+  {
+   "passcode": 49820233,
+   "name": "Performapal Gatlinghoul",
+   "group": "yuya",
+   "type": "Fusion Monster",
+   "frame_type": "fusion",
+   "race": "Fiend",
+   "attribute": "DARK",
+   "archetype": "Performapal",
+   "level": 8,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2900,
+   "def": 900,
+   "art_ids": [
+    49820233
+   ]
+  },
+  {
+   "passcode": 51254277,
+   "name": "Big Jaws",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 3,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1800,
+   "def": 300,
+   "art_ids": [
+    51254277
+   ]
+  },
+  {
+   "passcode": 20838380,
+   "name": "Shark Stickers",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": "Shark",
+   "level": 3,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 200,
+   "def": 1000,
+   "art_ids": [
+    20838380
+   ]
+  },
+  {
+   "passcode": 17201174,
+   "name": "Hammer Shark",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1700,
+   "def": 1500,
+   "art_ids": [
+    17201174
+   ]
+  },
+  {
+   "passcode": 64319467,
+   "name": "Double Fin Shark",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1000,
+   "def": 1200,
+   "art_ids": [
+    64319467
+   ]
+  },
+  {
+   "passcode": 23536866,
+   "name": "Gazer Shark",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 5,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1000,
+   "def": 1900,
+   "art_ids": [
+    23536866
+   ]
+  },
+  {
+   "passcode": 63193879,
+   "name": "Saber Shark",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1600,
+   "def": 1200,
+   "art_ids": [
+    63193879
+   ]
+  },
+  {
+   "passcode": 70655556,
+   "name": "Spear Shark",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1600,
+   "def": 1400,
+   "art_ids": [
+    70655556
+   ]
+  },
+  {
+   "passcode": 84224627,
+   "name": "Cat Shark",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Beast",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 2,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 500,
+   "def": 500,
+   "art_ids": [
+    84224627
+   ]
+  },
+  {
+   "passcode": 61496006,
+   "name": "Abyss Shark",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": "Abyss-",
+   "level": 5,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1200,
+   "def": 700,
+   "art_ids": [
+    61496006
+   ]
+  },
+  {
+   "passcode": 50449881,
+   "name": "Shark Fortress",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Fish",
+   "attribute": "DARK",
+   "archetype": "Shark",
+   "level": null,
+   "rank": 5,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2400,
+   "def": 1800,
+   "art_ids": [
+    50449881
+   ]
+  },
+  {
+   "passcode": 440556,
+   "name": "Bahamut Shark",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Sea Serpent",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 4,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2600,
+   "def": 2100,
+   "art_ids": [
+    440556
+   ]
+  },
+  {
+   "passcode": 65676461,
+   "name": "Number 32: Shark Drake",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Sea Serpent",
+   "attribute": "WATER",
+   "archetype": "Number",
+   "level": null,
+   "rank": 4,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2800,
+   "def": 2100,
+   "art_ids": [
+    65676461
+   ]
+  },
+  {
+   "passcode": 49221191,
+   "name": "Number C32: Shark Drake Veiss",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Sea Serpent",
+   "attribute": "WATER",
+   "archetype": "Shark",
+   "level": null,
+   "rank": 4,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2800,
+   "def": 2100,
+   "art_ids": [
+    49221191
+   ]
+  },
+  {
+   "passcode": 36076683,
+   "name": "Number 73: Abyss Splash",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Warrior",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 5,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2400,
+   "def": 1400,
+   "art_ids": [
+    36076683
+   ]
+  },
+  {
+   "passcode": 96864105,
+   "name": "Number C73: Abyss Supra Splash",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Warrior",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 6,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 3000,
+   "def": 2000,
+   "art_ids": [
+    96864105
+   ]
+  },
+  {
+   "passcode": 48739166,
+   "name": "Number 101: Silent Honor ARK",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Aqua",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 4,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2100,
+   "def": 1000,
+   "art_ids": [
+    48739166
+   ]
+  },
+  {
+   "passcode": 12744567,
+   "name": "Number C101: Silent Honor DARK",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Aqua",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 5,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2800,
+   "def": 1500,
+   "art_ids": [
+    12744567
+   ]
+  },
+  {
+   "passcode": 31320433,
+   "name": "Number 47: Nightmare Shark",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Sea Serpent",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 3,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2000,
+   "def": 2000,
+   "art_ids": [
+    31320433
+   ]
+  },
+  {
+   "passcode": 37279508,
+   "name": "Number 37: Hope Woven Dragon Spider Shark",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Sea Serpent",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 4,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2600,
+   "def": 2100,
+   "art_ids": [
+    37279508
+   ]
+  },
+  {
+   "passcode": 62070231,
+   "name": "Number 94: Crystalzero",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Warrior",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 5,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2200,
+   "def": 1600,
+   "art_ids": [
+    62070231
+   ]
+  },
+  {
+   "passcode": 47660516,
+   "name": "Rank-Up-Magic Barian's Force",
+   "group": "shark_nash",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "CXyz",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    47660516
+   ]
+  },
+  {
+   "passcode": 86196216,
+   "name": "Rank-Up-Magic Doom Double Force",
+   "group": "shark_nash",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Quick-Play",
+   "attribute": null,
+   "archetype": "Raidraptor",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    86196216
+   ]
+  },
+  {
+   "passcode": 14558127,
+   "name": "Ash Blossom & Joyous Spring",
+   "group": "generic",
+   "type": "Tuner Monster",
+   "frame_type": "effect",
+   "race": "Zombie",
+   "attribute": "FIRE",
+   "archetype": "Yo-kai Girl",
+   "level": 3,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 0,
+   "def": 1800,
+   "art_ids": [
+    14558127,
+    14558128
+   ]
+  },
+  {
+   "passcode": 40366667,
+   "name": "Dominus Impulse",
+   "group": "generic",
+   "type": "Trap Card",
+   "frame_type": "trap",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "Dominus",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    40366667
+   ]
+  },
+  {
+   "passcode": 73642296,
+   "name": "Ghost Belle & Haunted Mansion",
+   "group": "generic",
+   "type": "Tuner Monster",
+   "frame_type": "effect",
+   "race": "Zombie",
+   "attribute": "EARTH",
+   "archetype": null,
+   "level": 3,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 0,
+   "def": 1800,
+   "art_ids": [
+    73642296,
+    73642297
+   ]
+  },
+  {
+   "passcode": 65741786,
+   "name": "I:P Masquerena",
+   "group": "generic",
+   "type": "Link Monster",
+   "frame_type": "link",
+   "race": "Cyberse",
+   "attribute": "DARK",
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": 2,
+   "pendulum_scale": null,
+   "atk": 800,
+   "def": null,
+   "art_ids": [
+    65741786,
+    65741787
+   ]
+  },
+  {
+   "passcode": 29301450,
+   "name": "S:P Little Knight",
+   "group": "generic",
+   "type": "Link Monster",
+   "frame_type": "link",
+   "race": "Warrior",
+   "attribute": "DARK",
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": 2,
+   "pendulum_scale": null,
+   "atk": 1600,
+   "def": null,
+   "art_ids": [
+    29301450
+   ]
+  },
+  {
+   "passcode": 10045474,
+   "name": "Infinite Impermanence",
+   "group": "generic",
+   "type": "Trap Card",
+   "frame_type": "trap",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    10045474
+   ]
+  },
+  {
+   "passcode": 24224830,
+   "name": "Called by the Grave",
+   "group": "generic",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Quick-Play",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    24224830
+   ]
+  },
+  {
+   "passcode": 97268402,
+   "name": "Effect Veiler",
+   "group": "generic",
+   "type": "Tuner Monster",
+   "frame_type": "effect",
+   "race": "Spellcaster",
+   "attribute": "LIGHT",
+   "archetype": null,
+   "level": 1,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 0,
+   "def": 0,
+   "art_ids": [
+    97268402
+   ]
+  },
+  {
+   "passcode": 23434538,
+   "name": "Maxx \"C\"",
+   "group": "generic",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Insect",
+   "attribute": "EARTH",
+   "archetype": "\"C\"",
+   "level": 2,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 500,
+   "def": 200,
+   "art_ids": [
+    23434538
+   ]
+  },
+  {
+   "passcode": 25311006,
+   "name": "Triple Tactics Talent",
+   "group": "generic",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    25311006
+   ]
+  },
+  {
+   "passcode": 21044178,
+   "name": "Abyss Dweller",
+   "group": "generic",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Sea Serpent",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 4,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1700,
+   "def": 1400,
+   "art_ids": [
+    21044178
+   ]
+  },
+  {
+   "passcode": 86066372,
+   "name": "Accesscode Talker",
+   "group": "generic",
+   "type": "Link Monster",
+   "frame_type": "link",
+   "race": "Cyberse",
+   "attribute": "DARK",
+   "archetype": "Code Talker",
+   "level": null,
+   "rank": null,
+   "link_rating": 4,
+   "pendulum_scale": null,
+   "atk": 2300,
+   "def": null,
+   "art_ids": [
+    86066372
+   ]
+  },
+  {
+   "passcode": 7628844,
+   "name": "Number C32: Shark Drake LeVeiss",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Sea Serpent",
+   "attribute": "WATER",
+   "archetype": "Number",
+   "level": null,
+   "rank": 5,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 3100,
+   "def": 2600,
+   "art_ids": [
+    7628844
+   ]
+  },
+  {
+   "passcode": 67630394,
+   "name": "Full Armored Dark Knight Lancer",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Aqua",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 7,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2800,
+   "def": 1500,
+   "art_ids": [
+    67630394
+   ]
+  },
+  {
+   "passcode": 2419596,
+   "name": "Number 101: Silent Honor ARK - Soul Asylum",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Aqua",
+   "attribute": "WATER",
+   "archetype": "Number",
+   "level": null,
+   "rank": 4,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 2100,
+   "def": 1000,
+   "art_ids": [
+    2419596
+   ]
+  },
+  {
+   "passcode": 55697723,
+   "name": "Surfacing Big Jaws",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1800,
+   "def": 300,
+   "art_ids": [
+    55697723
+   ]
+  },
+  {
+   "passcode": 7150545,
+   "name": "Buzzsaw Shark",
+   "group": "shark_nash",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1600,
+   "def": 500,
+   "art_ids": [
+    7150545
+   ]
+  },
+  {
+   "passcode": 34876719,
+   "name": "N.As.H. Knight",
+   "group": "shark_nash",
+   "type": "XYZ Monster",
+   "frame_type": "xyz",
+   "race": "Aqua",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": null,
+   "rank": 5,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1700,
+   "def": 2700,
+   "art_ids": [
+    34876719
+   ]
+  },
+  {
+   "passcode": 32278723,
+   "name": "Aqua Jet Surface",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "Aqua Jet",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    32278723
+   ]
+  },
+  {
+   "passcode": 98881700,
+   "name": "Crystal Shark",
+   "group": "deck_shark",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": "Shark",
+   "level": 5,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1100,
+   "def": 800,
+   "art_ids": [
+    98881700
+   ]
+  },
+  {
+   "passcode": 81096431,
+   "name": "Drake Shark",
+   "group": "deck_shark",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": "Shark",
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1400,
+   "def": 1050,
+   "art_ids": [
+    81096431
+   ]
+  },
+  {
+   "passcode": 6180710,
+   "name": "Dream Shark",
+   "group": "deck_shark",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": "Shark",
+   "level": 5,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 0,
+   "def": 2600,
+   "art_ids": [
+    6180710
+   ]
+  },
+  {
+   "passcode": 35726888,
+   "name": "Foolish Burial Goods",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    35726888
+   ]
+  },
+  {
+   "passcode": 98829635,
+   "name": "Forbidden Crown",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Quick-Play",
+   "attribute": null,
+   "archetype": "Forbidden",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    98829635
+   ]
+  },
+  {
+   "passcode": 39733924,
+   "name": "Full-Armored Xyz",
+   "group": "deck_shark",
+   "type": "Trap Card",
+   "frame_type": "trap",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "Xyz",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    39733924
+   ]
+  },
+  {
+   "passcode": 87890143,
+   "name": "Generation Force",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    87890143
+   ]
+  },
+  {
+   "passcode": 90315086,
+   "name": "Hydrojet Shark",
+   "group": "deck_shark",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": "Shark",
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1000,
+   "def": 0,
+   "art_ids": [
+    90315086
+   ]
+  },
+  {
+   "passcode": 84192580,
+   "name": "Mulcharmy Purulia",
+   "group": "deck_shark",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Aqua",
+   "attribute": "WATER",
+   "archetype": "Mulcharmy",
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 100,
+   "def": 600,
+   "art_ids": [
+    84192580
+   ]
+  },
+  {
+   "passcode": 68663427,
+   "name": "Reincarnation Unveiling Mail",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Equip",
+   "attribute": null,
+   "archetype": "Xyz",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    68663427
+   ]
+  },
+  {
+   "passcode": 7477101,
+   "name": "Seventh Tachyon",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "Seventh",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    7477101
+   ]
+  },
+  {
+   "passcode": 31059809,
+   "name": "Silent Sea Nettle",
+   "group": "deck_shark",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Aqua",
+   "attribute": "WATER",
+   "archetype": null,
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 800,
+   "def": 1300,
+   "art_ids": [
+    31059809
+   ]
+  },
+  {
+   "passcode": 45943123,
+   "name": "Torpedo Takedown",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    45943123
+   ]
+  },
+  {
+   "passcode": 96004535,
+   "name": "Unbreakable Xyz Barrier",
+   "group": "deck_shark",
+   "type": "Trap Card",
+   "frame_type": "trap",
+   "race": "Counter",
+   "attribute": null,
+   "archetype": "Xyz",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    96004535
+   ]
+  },
+  {
+   "passcode": 613013,
+   "name": "Veiss Shark",
+   "group": "deck_shark",
+   "type": "Effect Monster",
+   "frame_type": "effect",
+   "race": "Fish",
+   "attribute": "WATER",
+   "archetype": "Shark",
+   "level": 4,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": 1800,
+   "def": 1100,
+   "art_ids": [
+    613013
+   ]
+  },
+  {
+   "passcode": 80534031,
+   "name": "Virtue Stream",
+   "group": "deck_shark",
+   "type": "Trap Card",
+   "frame_type": "trap",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "Signature move",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    80534031
+   ]
+  },
+  {
+   "passcode": 31398842,
+   "name": "Xyz Force",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": "Xyz",
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    31398842
+   ]
+  },
+  {
+   "passcode": 72355441,
+   "name": "Xyz Gift",
+   "group": "deck_shark",
+   "type": "Spell Card",
+   "frame_type": "spell",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    72355441
+   ]
+  },
+  {
+   "passcode": 32764863,
+   "name": "Xyz Revive Splash",
+   "group": "deck_shark",
+   "type": "Trap Card",
+   "frame_type": "trap",
+   "race": "Normal",
+   "attribute": null,
+   "archetype": null,
+   "level": null,
+   "rank": null,
+   "link_rating": null,
+   "pendulum_scale": null,
+   "atk": null,
+   "def": null,
+   "art_ids": [
+    32764863
+   ]
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+# Dados brutos baixados de APIs de terceiros (contêm texto de efeito e não devem ser versionados)
+data/raw/
+# Segredos — nunca versionar
+.env
+*.key
+secrets/
+# Cache de imagens de cartas (baixadas localmente, não redistribuídas)
+data/cache/
+__pycache__/
+*.pyc
+# datasets de teste (fotos/vídeos pessoais) ficam fora do repositório público
+tests/datasets/
+# imagens derivadas de fotos pessoais (casa/deck do responsável) — não vão para o repositório público
+docs/fase2/2026-11-26-deteccao-cartas-encostadas.jpg
+docs/fase2/2026-11-26-tapete-real-2-foto-*.jpg

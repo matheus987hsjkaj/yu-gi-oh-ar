@@ -1,0 +1,278 @@
+/* Visão computacional do teste de AR no navegador.
+ * Porte (para OpenCV.js) do protótipo Python em vision/prototype-py/register_mat.py e field_reader.py,
+ * restrito à METADE DO JOGADOR (ADR 0021): as 2 fileiras de 7 zonas mais perto da câmera.
+ * Sem cores: só geometria (retângulos com proporção de carta, fileiras pelo lado curto).
+ */
+"use strict";
+const CARD_RATIO = 59 / 86;
+const MIN_ROW_SIM = -1;           // filtro de semelhança DESLIGADO: no tapete HERO real as zonas de uma fileira não são iguais (Pêndulo nas pontas) — ver relatório
+const ROLE_ROWS = [
+  ["FIELD", "MONSTER_1", "MONSTER_2", "MONSTER_3", "MONSTER_4", "MONSTER_5", "GY"],
+  ["EXTRA_DECK", "ST_1", "ST_2", "ST_3", "ST_4", "ST_5", "MAIN_DECK"],
+];
+
+// ---------------------------------------------------------------- candidatos
+function findCandidates(rgba) {
+  const W = rgba.cols, H = rgba.rows, amin = 0.0012 * W * H, amax = 0.09 * W * H;
+  const gray = new cv.Mat(), eq = new cv.Mat();
+  cv.cvtColor(rgba, gray, cv.COLOR_RGBA2GRAY);
+  const clahe = new cv.CLAHE(3.0, new cv.Size(8, 8));
+  clahe.apply(gray, eq); clahe.delete();
+  const views = [];
+  for (const base of [gray, eq]) {
+    const b = new cv.Mat(); cv.GaussianBlur(base, b, new cv.Size(3, 3), 0);
+    for (const t of [50, 85, 120, 155, 190, 220]) {
+      const m1 = new cv.Mat(), m2 = new cv.Mat();
+      cv.threshold(b, m1, t, 255, cv.THRESH_BINARY); cv.threshold(b, m2, t, 255, cv.THRESH_BINARY_INV);
+      views.push(m1, m2);
+    }
+    for (const bs of [31, 61]) {
+      const a1 = new cv.Mat(), a2 = new cv.Mat();
+      cv.adaptiveThreshold(b, a1, 255, cv.ADAPTIVE_THRESH_MEAN_C, cv.THRESH_BINARY, bs, -5);
+      cv.adaptiveThreshold(b, a2, 255, cv.ADAPTIVE_THRESH_MEAN_C, cv.THRESH_BINARY_INV, bs, 5);
+      views.push(a1, a2);
+    }
+    const e = new cv.Mat(); cv.Canny(b, e, 40, 120);
+    for (const k of [3, 7]) {
+      const c = new cv.Mat(), ker = cv.Mat.ones(k, k, cv.CV_8U);
+      cv.morphologyEx(e, c, cv.MORPH_CLOSE, ker); ker.delete(); views.push(c);
+    }
+    e.delete(); b.delete();
+  }
+  gray.delete(); eq.delete();
+  const out = [];
+  for (const v of views) {
+    const cs = new cv.MatVector(), hier = new cv.Mat();
+    cv.findContours(v, cs, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE);
+    for (let i = 0; i < cs.size(); i++) {
+      const c = cs.get(i);
+      if (c.rows >= 4) {
+        const r = cv.minAreaRect(c);
+        const rw = r.size.width, rh = r.size.height, area = rw * rh;
+        if (area > amin && area < amax) {
+          const hull = new cv.Mat(); cv.convexHull(c, hull, false, true);
+          const ha = cv.contourArea(hull); hull.delete();
+          const s = Math.min(rw, rh), l = Math.max(rw, rh);
+          if (ha / (area + 1e-6) >= 0.8 && Math.abs(s / l - CARD_RATIO) <= 0.11) {
+            const th = ((rw >= rh ? r.angle : r.angle + 90) * Math.PI) / 180;
+            out.push([r.center.x, r.center.y, s, l, Math.cos(2 * th), Math.sin(2 * th)]);
+          }
+        }
+      }
+      c.delete();
+    }
+    cs.delete(); hier.delete(); v.delete();
+  }
+  return out;
+}
+
+function median(a) { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+function clusterZones(c) {
+  const order = c.map((_, i) => i).sort((a, b) => c[b][2] - c[a][2]);
+  const groups = [];
+  for (const i of order) {
+    const [x, y, s] = c[i];
+    const g = groups.find((g) => Math.hypot(g.x - x, g.y - y) < 0.35 * g.s);
+    if (g) g.m.push(c[i]); else groups.push({ x, y, s, m: [c[i]] });
+  }
+  let zones = groups.map((g) => {
+    const col = (k) => median(g.m.map((r) => r[k]));
+    const th = 0.5 * Math.atan2(g.m.reduce((a, r) => a + r[5], 0), g.m.reduce((a, r) => a + r[4], 0));
+    return { x: col(0), y: col(1), s: col(2), l: col(3), n: g.m.length, th };
+  });
+  const medN = median(zones.map((z) => z.n));
+  const sTyp = median(zones.filter((z) => z.n >= medN).map((z) => z.s));
+  return zones.filter((z) => z.s > 0.4 * sTyp && z.s < 2.6 * sTyp);
+}
+
+// ---------------------------------------------------------------- fileiras
+function angDiff(a, b) { let d = (((a - b) % Math.PI) + Math.PI) % Math.PI; return Math.min(d, Math.PI - d); }
+
+function findRows(Z, minCount = 3) {
+  const n = Z.length, used = new Array(n).fill(false), rows = [];
+  for (let it = 0; it < 10; it++) {
+    let best = null;
+    for (let i = 0; i < n; i++) {
+      if (used[i]) continue;
+      for (let j = 0; j < n; j++) {
+        if (i === j || used[j]) continue;
+        const vx = Z[j].x - Z[i].x, vy = Z[j].y - Z[i].y, dist = Math.hypot(vx, vy);
+        const sLoc = 0.5 * (Z[i].s + Z[j].s);
+        if (!(dist > 0.9 * sLoc && dist < 1.7 * sLoc)) continue;
+        const dx = vx / dist, dy = vy / dist;
+        if (angDiff(Math.atan2(dy, dx), Z[i].th + Math.PI / 2) > (20 * Math.PI) / 180) continue;
+        const ok = [], ks = [];
+        for (let m = 0; m < n; m++) {
+          if (used[m]) continue;
+          const rx = Z[m].x - Z[i].x, ry = Z[m].y - Z[i].y;
+          const t = rx * dx + ry * dy, off = -rx * dy + ry * dx, k = Math.round(t / dist);
+          if (Math.abs(off) < 0.25 * Z[i].s && Math.abs(t / dist - k) < 0.22 && angDiff(Z[m].th, Z[i].th) < (20 * Math.PI) / 180) { ok.push(m); ks.push(k); }
+        }
+        if (ok.length < minCount) continue;
+        const kmin = Math.min(...ks), kmax = Math.max(...ks);
+        let bw = kmin, bc = -1;
+        for (let w0 = kmin; w0 <= kmax; w0++) { const c = ks.filter((k) => k >= w0 && k < w0 + 7).length; if (c > bc) { bc = c; bw = w0; } }
+        const idx = ok.filter((_, q) => ks[q] >= bw && ks[q] < bw + 7), slots = ks.filter((k) => k >= bw && k < bw + 7).map((k) => k - bw);
+        if (!best || idx.length > best.idx.length) best = { idx, slots, dir: [dx, dy] };
+      }
+    }
+    if (!best || best.idx.length < minCount) break;
+    best.idx.forEach((m) => (used[m] = true));
+    const cx = best.idx.reduce((a, m) => a + Z[m].x, 0) / best.idx.length, cy = best.idx.reduce((a, m) => a + Z[m].y, 0) / best.idx.length;
+    rows.push({ ...best, center: [cx, cy], count: best.idx.length, l: median(best.idx.map((m) => Z[m].l)) });
+  }
+  return rows;
+}
+
+// Semelhança interna de uma fileira: numa fileira de verdade as zonas são desenhadas IGUAIS entre si
+// (vale para qualquer tapete, sem usar cor absoluta). A fileira do meio (EMZ + banidas + fundo) não.
+function rowSimilarity(gray, Z, row) {
+  const pts = row.idx.map((m) => Z[m]);
+  const vecs = pts.map((z) => {
+    const w = Math.max(4, Math.round(z.s * 0.8)), h = Math.max(6, Math.round(z.l * 0.8));
+    const x = Math.round(z.x - w / 2), y = Math.round(z.y - h / 2);
+    if (x < 0 || y < 0 || x + w > gray.cols || y + h > gray.rows) return null;
+    const roi = gray.roi(new cv.Rect(x, y, w, h)), small = new cv.Mat();
+    cv.resize(roi, small, new cv.Size(12, 18), 0, 0, cv.INTER_AREA); roi.delete();
+    const v = Float32Array.from(small.data); small.delete();
+    const mu = v.reduce((a, b) => a + b, 0) / v.length; let sd = 0;
+    for (let i = 0; i < v.length; i++) { v[i] -= mu; sd += v[i] * v[i]; }
+    sd = Math.sqrt(sd) || 1; for (let i = 0; i < v.length; i++) v[i] /= sd;
+    return v;
+  }).filter(Boolean);
+  let sum = 0, n = 0;
+  for (let i = 0; i < vecs.length; i++) for (let j = i + 1; j < vecs.length; j++) {
+    let c = 0; for (let q = 0; q < vecs[i].length; q++) c += vecs[i][q] * vecs[j][q]; sum += c; n++;
+  }
+  return n ? sum / n : 0;
+}
+
+// Escolhe o PAR de fileiras do jogador: vizinhas, distância plausível, uma forte (>=5),
+// e o mais perto da parte de baixo da imagem (lado do jogador). Para a SUA metade as duas fileiras
+// precisam ter >= 5 zonas: evita confundir com a fileira do meio (EMZ/banidas).
+function pickNearPair(rows, minSim = -1) {
+  if (rows.length < 2) return null;
+  let d0 = rows[0].dir, nrm = [-d0[1], d0[0]]; if (nrm[1] < 0) nrm = [-nrm[0], -nrm[1]];
+  for (const r of rows) r.perp = r.center[0] * nrm[0] + r.center[1] * nrm[1];
+  const rs = [...rows].sort((a, b) => a.perp - b.perp);
+  let best = null;
+  for (let i = 0; i + 1 < rs.length; i++) {
+    const a = rs[i], b = rs[i + 1], g = b.perp - a.perp, lp = 0.5 * (a.l + b.l);
+    const similar = Math.max(a.l, b.l) / Math.min(a.l, b.l) < 1.9;
+    if (g > 1.0 * lp && g < 1.8 * lp && similar && Math.max(a.count, b.count) >= 5 && Math.min(a.sim ?? 1, b.sim ?? 1) >= minSim) {   // as 2 fileiras da SUA metade precisam estar bem visíveis
+      const score = a.count + b.count + 0.001 * b.perp;     // desempate: mais embaixo
+      if (!best || b.perp > best.pair[1].perp || (b.perp === best.pair[1].perp && score > best.score)) best = { pair: [a, b], score };
+    }
+  }
+  return best ? best.pair : null;
+}
+
+// Homografia (coluna 0..6, fileira 0=monstros/1=magias) -> imagem
+function fitHalf(Z, pair) {
+  const d = pair[0].dir, ks = [], anchors = [], pitches = [];
+  for (const r of pair) {
+    const sameDir = r.dir[0] * d[0] + r.dir[1] * d[1] > 0;
+    const k = r.slots.map((s) => (sameDir ? s : 6 - s));
+    const t = r.idx.map((m) => Z[m].x * d[0] + Z[m].y * d[1]);
+    const o = k.map((_, q) => q).sort((a, b) => k[a] - k[b]);
+    const ratios = [];
+    for (let q = 1; q < o.length; q++) { const dk = k[o[q]] - k[o[q - 1]]; if (dk > 0) ratios.push((t[o[q]] - t[o[q - 1]]) / dk); }
+    if (!ratios.length) return null;
+    const p = median(ratios); pitches.push(p);
+    ks.push(k); anchors.push(median(t.map((tt, q) => tt - k[q] * p)));
+  }
+  const pm = (pitches[0] + pitches[1]) / 2;
+  const delta = Math.round((anchors[1] - anchors[0]) / pm);
+  ks[1] = ks[1].map((k) => k + delta);
+  const all = ks[0].concat(ks[1]); let lo = Math.min(...all), hi = Math.max(...all);
+  if (hi - lo > 6) return null;
+  if (hi - lo < 6 && (lo < 0 || hi > 6)) lo = Math.max(0, hi - 6); else if (hi - lo < 6) lo = 0;
+  const flip = d[0] < 0;   // garantir coluna 0 = esquerda do jogador
+  const src = [], dst = [];
+  pair.forEach((r, rr) => r.idx.forEach((m, q) => { let k = ks[rr][q] - lo; if (flip) k = 6 - k; src.push(k, rr); dst.push(Z[m].x, Z[m].y); }));
+  if (src.length / 2 < 6) return null;
+  const s = cv.matFromArray(src.length / 2, 1, cv.CV_32FC2, src), t = cv.matFromArray(dst.length / 2, 1, cv.CV_32FC2, dst);
+  const H = cv.findHomography(s, t, cv.RANSAC, 0.2 * median(Z.map((z) => z.s)));
+  s.delete(); t.delete();
+  if (H.empty()) { H.delete(); return null; }
+  const h = Array.from(H.data64F); H.delete();
+  return h;
+}
+
+function applyH(h, x, y) { const w = h[6] * x + h[7] * y + h[8]; return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]; }
+
+// Checagem de sanidade: um resultado "OK" absurdo é pior que uma falha.
+// Cada casa precisa ser convexa, as áreas parecidas e a grade bater com zonas realmente detectadas.
+function polyArea(q) { let a = 0; for (let i = 0; i < 4; i++) { const [x1, y1] = q[i], [x2, y2] = q[(i + 1) % 4]; a += x1 * y2 - x2 * y1; } return a / 2; }
+function convex(q) { let s = 0; for (let i = 0; i < 4; i++) { const [ax, ay] = q[i], [bx, by] = q[(i + 1) % 4], [cx, cy] = q[(i + 2) % 4]; const z = (bx - ax) * (cy - by) - (by - ay) * (cx - bx); if (z !== 0) { if (s && Math.sign(z) !== s) return false; s = Math.sign(z); } } return true; }
+function sanity(zones, Z) {
+  const qs = Object.values(zones).map((z) => z.quad);
+  if (!qs.every(convex)) return "casas tortas";
+  const areas = qs.map((q) => Math.abs(polyArea(q)));
+  if (Math.max(...areas) / Math.min(...areas) > 3) return "casas de tamanhos muito diferentes";
+  if (Math.sign(polyArea(qs[0])) !== Math.sign(polyArea(qs[qs.length - 1]))) return "grade espelhada";
+  let hits = 0;
+  for (const z of Object.values(zones)) {
+    const tol = 0.3 * Math.sqrt(Math.abs(polyArea(z.quad)));
+    if (Z.some((d) => Math.hypot(d.x - z.center[0], d.y - z.center[1]) < tol)) hits++;
+  }
+  if (hits < 8) return `só ${hits} de 14 casas batem com zonas detectadas`;
+  return null;
+}
+
+// Cadastro da metade do jogador a partir de um quadro RGBA (cv.Mat).
+function registerNearHalf(rgba) {
+  const cands = findCandidates(rgba);
+  if (cands.length < 8) return { ok: false, error: "poucos retângulos com formato de carta", cands: cands.length };
+  const Z = clusterZones(cands);
+  const rows = findRows(Z);
+  const gray = new cv.Mat(); cv.cvtColor(rgba, gray, cv.COLOR_RGBA2GRAY);
+  for (const r of rows) r.sim = rowSimilarity(gray, Z, r);
+  gray.delete();
+  const pair = pickNearPair(rows, MIN_ROW_SIM);
+  if (!pair) return { ok: false, error: "não achei 2 fileiras de 7 zonas da sua metade", zones: Z.length, rows: rows.length };
+  const H = fitHalf(Z, pair);
+  if (!H) return { ok: false, error: "não consegui alinhar as colunas", zones: Z.length, rows: rows.length };
+  const zones = {};
+  for (let rr = 0; rr < 2; rr++) for (let k = 0; k < 7; k++) {
+    const q = [[k - 0.5, rr - 0.5], [k + 0.5, rr - 0.5], [k + 0.5, rr + 0.5], [k - 0.5, rr + 0.5]].map(([x, y]) => applyH(H, x, y));
+    zones[ROLE_ROWS[rr][k]] = { quad: q, center: applyH(H, k, rr), k, rr };
+  }
+  const bad = sanity(zones, Z);
+  if (bad) return { ok: false, error: "resultado incoerente (" + bad + ")", zones: Z.length, rows: rows.length };
+  return { ok: true, H, zones, nZones: Z.length, nRows: rows.length };
+}
+
+// ---------------------------------------------------------------- leitura das zonas
+const PW = 36, PH = 50;     // amostra retificada de cada casa
+function zonePatch(rgba, quad) {
+  const src = cv.matFromArray(4, 1, cv.CV_32FC2, quad.flat()), dst = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, PW, 0, PW, PH, 0, PH]);
+  const M = cv.getPerspectiveTransform(src, dst), out = new cv.Mat();
+  cv.warpPerspective(rgba, out, M, new cv.Size(PW, PH), cv.INTER_AREA);
+  src.delete(); dst.delete(); M.delete();
+  const data = Float32Array.from(out.data); out.delete();
+  return data;   // RGBA
+}
+
+// Compara a casa atual com a casa vazia (ganho de luz estimado nas faixas de cima/baixo).
+function readZone(cur, empty) {
+  const band = 4, gain = [0, 0, 0], ref = [0, 0, 0];
+  for (let y = 0; y < PH; y++) {
+    if (y >= band && y < PH - band) continue;
+    for (let x = 0; x < PW; x++) { const i = (y * PW + x) * 4; for (let c = 0; c < 3; c++) { gain[c] += cur[i + c] + 1; ref[c] += empty[i + c] + 1; } }
+  }
+  const g = gain.map((v, c) => ref[c] / v);
+  let changed = 0, minX = PW, maxX = -1, minY = PH, maxY = -1;
+  for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+    const i = (y * PW + x) * 4;
+    let d = 0; for (let c = 0; c < 3; c++) { const v = cur[i + c] * g[c] - empty[i + c]; d += v * v; }
+    if (Math.sqrt(d) > 40) { changed++; if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+  }
+  const frac = changed / (PW * PH);
+  if (frac < 0.2) return { occupied: false, frac };
+  const hR = (maxY - minY + 1) / PH, wR = (maxX - minX + 1) / PW;
+  return { occupied: true, frac, position: hR / Math.max(wR, 1e-3) < 0.75 ? "DEF" : "ATK" };
+}
+
+if (typeof module !== "undefined") module.exports = { rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
