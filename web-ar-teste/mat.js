@@ -200,6 +200,7 @@ function fitHalf(Z, pair) {
   return h;
 }
 
+function mul3(a, b) { const r = new Array(9).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j]; return r; }
 function applyH(h, x, y) { const w = h[6] * x + h[7] * y + h[8]; return [(h[0] * x + h[1] * y + h[2]) / w, (h[3] * x + h[4] * y + h[5]) / w]; }
 
 // Checagem de sanidade: um resultado "OK" absurdo é pior que uma falha.
@@ -232,8 +233,22 @@ function registerNearHalf(rgba) {
   gray.delete();
   const pair = pickNearPair(rows, MIN_ROW_SIM);
   if (!pair) return { ok: false, error: "não achei 2 fileiras de 7 zonas da sua metade", zones: Z.length, rows: rows.length };
-  const H = fitHalf(Z, pair);
+  let H = fitHalf(Z, pair);
   if (!H) return { ok: false, error: "não consegui alinhar as colunas", zones: Z.length, rows: rows.length };
+  // Coluna deslocada (ex.: zona do Deck cortada na borda): testar deslocar a grade 1 coluna.
+  let best = null;
+  for (const d of [0, -1, 1]) {
+    let hits = 0, outside = 0;
+    for (let rr = 0; rr < 2; rr++) for (let k = 0; k < 7; k++) {
+      const [x, y] = applyH(H, k + d, rr);
+      if (x < 0 || x > rgba.cols || y < 0 || y > rgba.rows) outside++;
+      const [x2] = applyH(H, k + d + 0.5, rr), tol = 0.35 * Math.abs(x2 - x) * 2;
+      if (Z.some((z) => Math.hypot(z.x - x, z.y - y) < tol)) hits++;
+    }
+    const score = hits - 2 * outside;
+    if (!best || score > best.score) best = { d, score };
+  }
+  if (best.d) { const T = [1, 0, best.d, 0, 1, 0, 0, 0, 1]; H = mul3(H, T); }
   const zones = {};
   for (let rr = 0; rr < 2; rr++) for (let k = 0; k < 7; k++) {
     const q = [[k - 0.5, rr - 0.5], [k + 0.5, rr - 0.5], [k + 0.5, rr + 0.5], [k - 0.5, rr + 0.5]].map(([x, y]) => applyH(H, x, y));
@@ -272,8 +287,58 @@ function readZone(cur, empty) {
   }
   const frac = changed / (PW * PH);
   if (frac < 0.2) return { occupied: false, frac };
+  // Mão/braço: atravessa a borda de cima ou de baixo da casa (vem do jogador ou do oponente).
+  // Uma carta fica dentro da casa (em pé ~73% da altura, deitada ~51%), sem tocar essas bordas.
+  const edge = (y0, y1) => { let c = 0; for (let y = y0; y < y1; y++) for (let x = 0; x < PW; x++) { const i = (y * PW + x) * 4; let d = 0; for (let q = 0; q < 3; q++) { const v = cur[i + q] * g[q] - empty[i + q]; d += v * v; } if (Math.sqrt(d) > 40) c++; } return c / ((y1 - y0) * PW); };
+  if (edge(0, 3) > 0.3 || edge(PH - 3, PH) > 0.3) return { occupied: true, hand: true, frac };
   const hR = (maxY - minY + 1) / PH, wR = (maxX - minX + 1) / PW;
   return { occupied: true, frac, position: hR / Math.max(wR, 1e-3) < 0.75 ? "DEF" : "ATK" };
 }
 
-if (typeof module !== "undefined") module.exports = { rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+// ---------------------------------------------------------------- rastreamento do tapete
+// O tapete não se mexe; quem se mexe é o celular. A cada quadro, achamos a homografia
+// "quadro do cadastro -> quadro atual" pelos desenhos do próprio tapete (pontos ORB + RANSAC).
+// Cartas e mãos viram "outliers" e são ignoradas pelo RANSAC.
+function grayOf(rgba, w) {
+  const g = new cv.Mat(); cv.cvtColor(rgba, g, cv.COLOR_RGBA2GRAY);
+  if (w && g.cols !== w) { const s = new cv.Mat(); cv.resize(g, s, new cv.Size(w, Math.round((g.rows * w) / g.cols)), 0, 0, cv.INTER_AREA); g.delete(); return s; }
+  return g;
+}
+const TRACK_W = 640;
+function makeTracker(rgba) {
+  const g = grayOf(rgba, TRACK_W), orb = new cv.ORB(1200), kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
+  orb.detectAndCompute(g, none, kp, des);
+  const pts = []; for (let i = 0; i < kp.size(); i++) { const p = kp.get(i).pt; pts.push([p.x, p.y]); }
+  g.delete(); none.delete(); kp.delete();
+  return { orb, des, pts, k: rgba.cols / TRACK_W, matcher: new cv.BFMatcher(cv.NORM_HAMMING, false) };
+}
+/** Devolve a homografia (9 números) do quadro do cadastro para o quadro atual, em pixels de processamento, ou null. */
+function trackFrame(tr, rgba) {
+  const g = grayOf(rgba, TRACK_W), kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
+  tr.orb.detectAndCompute(g, none, kp, des);
+  let H = null, inliers = 0;
+  if (des.rows >= 20 && tr.des.rows >= 20) {
+    const mv = new cv.DMatchVectorVector(); tr.matcher.knnMatch(des, tr.des, mv, 2);
+    const src = [], dst = [];
+    for (let i = 0; i < mv.size(); i++) {
+      const m = mv.get(i);
+      if (m.size() === 2) {
+        const a = m.get(0), b = m.get(1);
+        if (a.distance < 0.8 * b.distance) { const r = tr.pts[a.trainIdx], c = kp.get(a.queryIdx).pt; src.push(r[0] * tr.k, r[1] * tr.k); dst.push(c.x * tr.k, c.y * tr.k); }
+      }
+      m.delete();
+    }
+    mv.delete();
+    if (src.length >= 40) {
+      const sM = cv.matFromArray(src.length / 2, 1, cv.CV_32FC2, src), dM = cv.matFromArray(dst.length / 2, 1, cv.CV_32FC2, dst), mask = new cv.Mat();
+      const Hm = cv.findHomography(sM, dM, cv.RANSAC, 4 * tr.k, mask);
+      for (let i = 0; i < mask.rows; i++) inliers += mask.data[i] ? 1 : 0;
+      if (!Hm.empty() && inliers >= 30) H = Array.from(Hm.data64F);
+      Hm.delete(); sM.delete(); dM.delete(); mask.delete();
+    }
+  }
+  g.delete(); kp.delete(); des.delete(); none.delete();
+  return H ? { H, inliers } : null;
+}
+
+if (typeof module !== "undefined") module.exports = { makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

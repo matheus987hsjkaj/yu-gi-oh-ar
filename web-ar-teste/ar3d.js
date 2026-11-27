@@ -81,24 +81,32 @@ export function setGrid(reg, frameW, frameH) {
   renderer.setSize(W, H, false);
   const Hg = reg.H;                                         // (k, rr) -> pixel
   const at = (k, r) => { const w = Hg[6] * k + Hg[7] * r + Hg[8]; return [(Hg[0] * k + Hg[1] * r + Hg[2]) / w, (Hg[3] * k + Hg[4] * r + Hg[5]) / w]; };
-  // tamanho de uma "casa" (passo da grade) em metros, pela razão zona/passo medida na imagem
+  // tamanho de uma "casa" (passo da grade) em metros, pela razão zona/passo medida na imagem (fixo após o cadastro)
   const pitchX = Math.hypot(...sub(at(4, 0.5), at(2, 0.5))) / 2;
   const pitchZ = Math.hypot(...sub(at(3, 1), at(3, 0)));
   const pxM = ZONE_W_M * pitchX / reg.sPx, pzM = ZONE_H_M * pitchZ / reg.lPx;
+  const zones = {};
+  for (const [key, z] of Object.entries(reg.zones)) zones[key] = { x: (z.k - 3) * pxM, z: (z.rr - 0.5) * pzM };
   // mundo (X, Z) em metros -> grade: k = X/pxM + 3 ; rr = Z/pzM + 0.5
-  const A = [1 / pxM, 0, 3, 0, 1 / pzM, 0.5, 0, 0, 1];
-  const Hw = mat3mul(Hg, A);
+  grid = { zones, pxM, pzM, A: [1 / pxM, 0, 3, 0, 1 / pzM, 0.5, 0, 0, 1] };
+  const pose = updatePose(Hg);
+  return { pxM, pzM, distM: pose.dist, hfov: HFOV };
+}
+
+/** Recalcula a câmera para uma nova homografia grade->imagem (rastreamento: o celular se mexeu). */
+export function updatePose(Hg) {
+  if (!grid) return null;
+  const Hw = mat3mul(Hg, grid.A);
   const f = (W / 2) / Math.tan((HFOV * Math.PI) / 360), cx = W / 2, cy = H / 2;
   const Kinv = [1 / f, 0, -cx / f, 0, 1 / f, -cy / f, 0, 0, 1];
   const B = mat3mul(Kinv, Hw);
-  let b1 = [B[0], B[3], B[6]], b2 = [B[1], B[4], B[7]], b3 = [B[2], B[5], B[8]];
+  const b1 = [B[0], B[3], B[6]], b2 = [B[1], B[4], B[7]], b3 = [B[2], B[5], B[8]];
   let lam = 2 / (norm(b1) + norm(b2));
   if (b3[2] * lam < 0) lam = -lam;                          // o tapete fica NA FRENTE da câmera
   const rX = scale(b1, lam), rZ0 = scale(b2, lam), t = scale(b3, lam);
   const ex = scale(rX, 1 / norm(rX));
   let ez = sub(rZ0, scale(ex, dot(ex, rZ0))); ez = scale(ez, 1 / norm(ez));
   const ey = cross(ez, ex);                                  // Y = Z × X (mundo destro)
-  const upTowardCam = dot(ey, scale(t, -1)) > 0;
   // extrínseca OpenCV: Xc = R Xw + t, colunas de R = eixos do mundo vistos pela câmera
   const E = new THREE.Matrix4().set(
     ex[0], ey[0], ez[0], t[0],
@@ -110,10 +118,7 @@ export function setGrid(reg, frameW, frameH) {
   camera.matrixWorld.copy(camera.matrix);
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
   camera.fov = (2 * Math.atan((H / 2) / f) * 180) / Math.PI; camera.aspect = W / H; camera.updateProjectionMatrix();
-  const zones = {};
-  for (const [key, z] of Object.entries(reg.zones)) zones[key] = { x: (z.k - 3) * pxM, z: (z.rr - 0.5) * pzM };
-  grid = { zones, pxM, pzM, dist: norm(t), upTowardCam };
-  return { pxM, pzM, distM: norm(t), upTowardCam, hfov: HFOV };
+  return { dist: norm(t) };
 }
 
 // ---------------------------------------------------------------- monstros

@@ -9,7 +9,12 @@ const N_CONFIRM = 3;                // leituras iguais seguidas para confirmar m
 const N_CONFIRM_MONSTER = 5;        // monstros: um pouco mais (~0,5 s) para a mão passando não invocar nada
 
 let cvReady = false, camReady = false, showZones = true;
-let reg = null;                     // resultado do cadastro
+let reg = null;                     // resultado do cadastro (zonas no quadro do cadastro)
+let tracker = null;                 // rastreador do tapete (pontos do quadro do cadastro)
+let Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1];   // homografia quadro do cadastro -> quadro atual (suavizada)
+let curZones = null;                // zonas reposicionadas no quadro atual (suavizadas, para desenhar)
+let readZones = null;               // zonas exatas do quadro atual (para ler)
+let lost = 0;                       // quadros seguidos sem achar o tapete
 let empty = {};                     // amostras das casas vazias
 const track = {};                   // estado confirmado por zona
 let lastProc = 0, fps = 0;
@@ -72,8 +77,10 @@ $("btn-reg").addEventListener("click", () => {
     try { r = registerNearHalf(m); } catch (e) { r = { ok: false, error: "erro interno: " + e.message }; }
     const dt = Math.round(performance.now() - t0);
     if (r.ok) {
-      reg = r; empty = {};
+      reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
       for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
+      if (tracker) { tracker.des.delete(); tracker.orb.delete(); tracker.matcher.delete(); }
+      tracker = makeTracker(m);
       let extra = "";
       if (window.AR3D) {
         for (const k of Object.keys(r.zones)) AR3D.remove(k, true);
@@ -96,18 +103,55 @@ $("btn-save").addEventListener("click", () => {
 });
 
 // ---------- leitura por quadro ----------
+function apH(h, p) { const w = h[6] * p[0] + h[7] * p[1] + h[8]; return [(h[0] * p[0] + h[1] * p[1] + h[2]) / w, (h[3] * p[0] + h[4] * p[1] + h[5]) / w]; }
+const MAX_SIMULTANEOUS = 6;         // mais que isso mudando de uma vez = foi a câmera, não as cartas
+let smoothPts = null;
+
+function updateTracking(m) {
+  const r = trackFrame(tracker, m);
+  if (!r) { lost++; return false; }
+  lost = 0;
+  // suavização: segue os 4 cantos da sua metade; movimentos grandes seguem mais rápido
+  const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
+  const now = ref.map((p) => apH(r.H, p));
+  if (!smoothPts) smoothPts = now;
+  const move = Math.max(...now.map((p, i) => Math.hypot(p[0] - smoothPts[i][0], p[1] - smoothPts[i][1])));
+  const a = Math.min(1, 0.45 + move / 25);
+  smoothPts = smoothPts.map((p, i) => [p[0] + a * (now[i][0] - p[0]), p[1] + a * (now[i][1] - p[1])]);
+  const s = cv.matFromArray(4, 1, cv.CV_32FC2, ref.flat()), d = cv.matFromArray(4, 1, cv.CV_32FC2, smoothPts.flat());
+  const M = cv.getPerspectiveTransform(s, d); Hcur = Array.from(M.data64F); s.delete(); d.delete(); M.delete();
+  curZones = {};                 // para DESENHAR (suavizado: monstros estáveis na tela)
+  readZones = {};                // para LER as zonas (posição exata deste quadro, sem atraso)
+  for (const [k, z] of Object.entries(reg.zones)) {
+    curZones[k] = { ...z, quad: z.quad.map((p) => apH(Hcur, p)), center: apH(Hcur, z.center) };
+    readZones[k] = { quad: z.quad.map((p) => apH(r.H, p)) };
+  }
+  if (window.AR3D) AR3D.updatePose(mul3(Hcur, reg.H));
+  return true;
+}
+
 function processFrame() {
   const m = grabFrame(); if (!m) return;
-  for (const [k, z] of Object.entries(reg.zones)) {
+  const ok = updateTracking(m);
+  if (!ok) {
+    if (lost >= 3) setStatus("Perdi o tapete de vista — aponte a câmera de volta para a sua metade.", "warn");
+    m.delete(); return;                       // sem tapete: não muda nenhuma zona
+  }
+  const obs = {};
+  for (const [k, z] of Object.entries(readZones)) {
     const o = readZone(zonePatch(m, z.quad), empty[k]);
-    const key = o.occupied ? o.position : null;
+    obs[k] = o.hand ? track[k].state : (o.occupied ? o.position : null);   // mão por cima: mantém o que já sabia
+  }
+  m.delete();
+  const changing = Object.keys(obs).filter((k) => obs[k] !== track[k].state).length;
+  if (changing > MAX_SIMULTANEOUS) return;   // mudança geral (luz, câmera esbarrada): ignora este quadro
+  for (const [k, key] of Object.entries(obs)) {
     const t = track[k];
     if (key === t.state) { t.pend = null; t.n = 0; continue; }
     if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
     const need = k.startsWith("MONSTER") ? N_CONFIRM_MONSTER : N_CONFIRM;
     if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
   }
-  m.delete();
 }
 
 // ---------- monstros 3D ----------
@@ -185,14 +229,14 @@ function loop(t) {
     if (!processFrame.lastMsg || t - processFrame.lastMsg > 1000) { processFrame.lastMsg = t; setStatus(`Cadastrado · leitura ${dt.toFixed(0)} ms/quadro · ${fps.toFixed(1)} leituras/s`, "ok"); }
   }
   const vm = viewMap();
-  for (const [k, z] of Object.entries(reg.zones)) {
+  for (const [k, z] of Object.entries(curZones)) {
     if (showZones) {
       const q = z.quad.map((p) => P(vm, p));
       ctx.strokeStyle = track[k].state ? "rgba(61,220,132,0.9)" : "rgba(61,220,132,0.35)"; ctx.lineWidth = 1.5;
       ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.stroke();
     }
   }
-  for (const [k, z] of Object.entries(reg.zones)) {
+  for (const [k, z] of Object.entries(curZones)) {
     const st = track[k].state; if (!st) continue;
     z.since = track[k].since;
     if (k.startsWith("MONSTER")) { if (!window.AR3D) drawHologram(z, st, t, vm); }
