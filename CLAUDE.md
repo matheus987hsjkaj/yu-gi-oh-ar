@@ -53,7 +53,12 @@ AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
 - Testes da visão em Node: `require('lib/opencv-4.10.0.js')` + `require('mat.js')`.
 
 ## Estado atual (2026-11-28)
-- **`main` = v1.1** (no ar): v1.0 + a carta vira âncora (branch `wip-carta-ancora` mesclado).
+- **`main` = v1.2** (no ar). v1.2 testada em Node com 2 fotos reais do usuário (tapete HERO, Big Jaws na M3):
+  - `fitHalf` testa delta ±1 e ajuste com/sem cantos das zonas; fica com o que concorda com a direção das zonas (foto perto/girada saía torta).
+  - `cardQuad` saía ESPELHADO (arte nunca batia). Corrigido: Big Jaws 41 pontos pelo recorte da carta (30 pela casa).
+  - `findCardNear` aceita só 50–67 × 76–95 mm (a moldura impressa do tapete dava ~69 × 100). `identifyZone`: se o recorte da carta falha, tenta pela casa; só ancora se a carta deu a identificação.
+  - Fotos do usuário: fora do repo (uploads da conversa). Teste: `t_real.js` no scratchpad.
+- v1.1: a carta vira âncora (branch `wip-carta-ancora` mesclado).
   - v1.0: menu → "Campo virtual (sem tapete)" (arrastar, Distância/Girar/Inclinação, "Fixar campo"); botão "Analisar tapete".
 - **Teste do usuário na v1.0** (prints do celular): ruim.
   1. Campo virtual na mesa lisa e escura: a grade escorrega, porque há pouca textura para o ORB.
@@ -72,7 +77,7 @@ AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
     - `proposeTracking` segue as cartas e corrige a deriva da grade com `gOff` (passo limitado a 0,25 casa, ganho 0,7, só com score ≥ 0,6).
   - `ar3d.js`: `setAnchor(k,[gk,gr])`, para o monstro ficar no centro real da carta.
 - **Próximo passo:**
-  1. Usuário testar a v1.1 no celular.
+  1. Usuário testar a v1.2 no celular. Ele reclamou: reconhecer demora; campo demora a sincronizar; "Fixar campo" ruim. Quer suporte MAIS PERTO da mesa (talvez não caibam as 14 casas na imagem → "Analisar tapete" precisa delas).
   2. Pedir ao usuário fotos pelo botão "Salvar foto p/ diagnóstico" (quadro cru da câmera, sem sobreposição) ou um vídeo curto, para testar com dados reais.
 - **Depois:**
   - ler as Zonas de Monstro Extra;

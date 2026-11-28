@@ -183,8 +183,34 @@ function fitHalf(Z, pair) {
     ks.push(k); anchors.push(median(t.map((tt, q) => tt - k[q] * p)));
   }
   const pm = (pitches[0] + pitches[1]) / 2;
-  const delta = Math.round((anchors[1] - anchors[0]) / pm);
-  ks[1] = ks[1].map((k) => k + delta);
+  const delta0 = Math.round((anchors[1] - anchors[0]) / pm);
+  // Com o celular inclinado/girado, "delta" (quantas colunas a 2ª fileira está deslocada) pode errar por 1, e isso
+  // vira uma grade torta (cisalhada) que encaixa nos pontos do mesmo jeito. O que desempata: o lado comprido de
+  // cada zona achada aponta na direção das colunas. Fica o delta cuja grade concorda com essa direção.
+  let best = null;
+  for (const delta of [delta0, delta0 - 1, delta0 + 1]) for (const corners of [false, true]) {
+    const h = fitWithDelta(Z, pair, ks, delta, d, corners);
+    if (!h) continue;
+    const errs = [];
+    pair.forEach((r, rr) => r.idx.forEach((m) => {
+      const z = Z[m], g = invPoint(h, z.x, z.y); if (!g) return;
+      const a = applyH(h, g[0], g[1] - 0.5), b = applyH(h, g[0], g[1] + 0.5);
+      errs.push(angDiff(Math.atan2(b[1] - a[1], b[0] - a[0]), z.th));
+    }));
+    const e = median(errs);
+    if (globalThis.__DEBUG_SHIFT) console.log('  delta', delta, corners ? 'c/ cantos' : 'centros', 'erro de ângulo das colunas', (e * 57.3).toFixed(1) + '°');
+    if (!best || e < best.e) best = { h, e };
+  }
+  return best ? best.h : null;
+}
+function invPoint(h, x, y) {
+  const [a, b, c, d, e, f, g, i, j] = h, A = e * j - f * i, B = -(d * j - f * g), C = d * i - e * g, det = a * A + b * B + c * C;
+  if (!det) return null;
+  const m = [A, -(b * j - c * i), b * f - c * e, B, a * j - c * g, -(a * f - c * d), C, -(a * i - b * g), a * e - b * d];
+  return applyH(m, x, y);
+}
+function fitWithDelta(Z, pair, ks0, delta, d, corners) {
+  const ks = [ks0[0], ks0[1].map((k) => k + delta)];
   const all = ks[0].concat(ks[1]); let lo = Math.min(...all), hi = Math.max(...all);
   if (hi - lo > 6) return null;
   if (hi - lo < 6 && (lo < 0 || hi > 6)) lo = Math.max(0, hi - 6); else if (hi - lo < 6) lo = 0;
@@ -192,6 +218,21 @@ function fitHalf(Z, pair) {
   const src = [], dst = [];
   pair.forEach((r, rr) => r.idx.forEach((m, q) => { let k = ks[rr][q] - lo; if (flip) k = 6 - k; src.push(k, rr); dst.push(Z[m].x, Z[m].y); }));
   if (src.length / 2 < 6) return null;
+  // corners: os cantos de cada zona também entram. Com poucas zonas numa fileira, só os centros deixam a perspectiva
+  // solta (a grade sai torta longe delas); mas os cantos vêm de retângulos aproximados e às vezes entortam a grade.
+  // Quem chama testa os dois e fica com o que concorda com a direção das zonas.
+  const kd = flip ? [-d[0], -d[1]] : d, rd = [-kd[1], kd[0]];          // direções de k e de rr na imagem
+  const hk = ZONE_M[0] / FIELD_PITCH_M[0] / 2, hr = ZONE_M[1] / FIELD_PITCH_M[1] / 2;
+  const n0 = corners ? src.length / 2 : 0;
+  for (let i = 0; i < n0; i++) {
+    const z = Z.find((z) => z.x === dst[2 * i] && z.y === dst[2 * i + 1]);
+    let ul = [Math.cos(z.th), Math.sin(z.th)]; if (ul[0] * rd[0] + ul[1] * rd[1] < 0) ul = [-ul[0], -ul[1]];
+    let us = [-ul[1], ul[0]]; if (us[0] * kd[0] + us[1] * kd[1] < 0) us = [-us[0], -us[1]];
+    for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+      src.push(src[2 * i] + a * hk, src[2 * i + 1] + b * hr);
+      dst.push(z.x + (a * z.s * us[0] + b * z.l * ul[0]) / 2, z.y + (a * z.s * us[1] + b * z.l * ul[1]) / 2);
+    }
+  }
   const s = cv.matFromArray(src.length / 2, 1, cv.CV_32FC2, src), t = cv.matFromArray(dst.length / 2, 1, cv.CV_32FC2, dst);
   const H = cv.findHomography(s, t, cv.RANSAC, 0.2 * median(Z.map((z) => z.s)));
   s.delete(); t.delete();
@@ -496,7 +537,7 @@ function rectify(rgba, Hg, gk, gr, halfK, halfR, ppm) {
 function findCardNear(rgba, Hg, gk, gr) {
   const ppm = 2, R = rectify(rgba, Hg, gk, gr, 1.1, 0.8, ppm);
   const c = findCandidates(R.img, 0.05, 0.5); R.img.delete();
-  const ok = c.filter(([, , s, l]) => s / ppm > 45 && s / ppm < 75 && l / ppm > 66 && l / ppm < 108);
+  const ok = c.filter(([, , s, l]) => s / ppm > 50 && s / ppm < 67 && l / ppm > 76 && l / ppm < 95);   // carta 59 × 86; a moldura impressa no tapete mede mais (~69 × 100)
   // agrupa candidatos iguais (vários limiares acham a mesma carta) e escolhe o grupo mais forte e mais central
   const groups = [];
   for (const r of ok) {
@@ -519,7 +560,7 @@ function findCardNear(rgba, Hg, gk, gr) {
 }
 /** Cantos da carta na imagem (para recortar e identificar), ampliados por "grow". */
 function cardQuad(Hg, card, grow) {
-  const ul = [Math.cos(card.th), Math.sin(card.th)], us = [-ul[1], ul[0]], s = (card.s * grow) / 2, l = (card.l * grow) / 2;
+  const ul = [Math.cos(card.th), Math.sin(card.th)], us = [ul[1], -ul[0]]   /* sentido horário: senão o recorte sai espelhado e a arte não é reconhecida */, s = (card.s * grow) / 2, l = (card.l * grow) / 2;
   return [[-s, -l], [s, -l], [s, l], [-s, l]].map(([a, b]) => {
     const dx = a * us[0] + b * ul[0], dz = a * us[1] + b * ul[1];
     return applyH(Hg, card.gk + dx / PITCH_MM[0], card.gr + dz / PITCH_MM[1]);

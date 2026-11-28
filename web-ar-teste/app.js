@@ -376,15 +376,16 @@ function identifyZone(k) {
     try { found = findCardNear(lo, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
     if (found && Math.hypot((found.gk - z.k) * 72, (found.gr - z.rr) * 102) > 55) found = null;   // longe demais: é de outra zona
   }
-  // 2) identifica a arte recortando a CARTA (não a casa); se não achou a carta, usa a casa
+  // 2) identifica a arte recortando a CARTA (não a casa). Se falhar (ex.: achou a moldura impressa no tapete,
+  //    não a carta), tenta pela casa. Só ancora o monstro na carta achada se foi ELA que deu a identificação.
   const hi = grabHiRes();
-  let r = null;
-  try {
-    const quad = found ? cardQuad(lastHg, found, 1.1) : readZones[k].quad;
-    r = identifyCard(cardIndex, hi, quad.map(([x, y]) => [x * s, y * s]));
-  } catch (e) { console.error(e); }
+  const good = (x) => x && x.best && x.best.score >= ID_MIN && x.second.score <= x.best.score / 2;
+  const idBy = (quad) => { try { return identifyCard(cardIndex, hi, quad.map(([x, y]) => [x * s, y * s])); } catch (e) { console.error(e); return null; } };
+  let r = found ? idBy(cardQuad(lastHg, found, 1.1)) : null;
+  const byCard = good(r);
+  if (!byCard) { const r2 = idBy(readZones[k].quad); if (!r || (r2 && r2.best.score > r.best.score)) r = r2; }
   hi.delete();
-  if (found && lo) {
+  if (byCard && lo) {
     if (cards[k]) dropCard(k);
     cards[k] = { fk: found.gk, fr: found.gr, th: found.th, s: found.s, l: found.l, tpl: cardTemplate(lo, lastHg, found) };
     AR3D.setAnchor(k, [found.gk, found.gr]);          // o monstro fica em cima da carta, não no centro da casa
