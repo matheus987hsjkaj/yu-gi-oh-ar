@@ -123,7 +123,8 @@ function updateButtons() {
   $("btn-reg").disabled = !(cvReady && camReady);
   $("btn-zones").disabled = !reg;
   $("btn-save").disabled = !camReady;
-  $("btn-reg").textContent = reg ? "Recadastrar" : "Cadastrar minha metade";
+  $("btn-vf").disabled = !(cvReady && camReady);
+  $("btn-reg").textContent = reg ? "Analisar tapete de novo" : "Analisar tapete";
 }
 
 function grabFrame() {
@@ -135,6 +136,24 @@ function grabFrame() {
 }
 
 // ---------- cadastro ----------
+// Aplica um cadastro (automático ou marcado à mão) usando o quadro m.
+function applyRegistration(m, r, dt) {
+  for (const k in lastPatch) delete lastPatch[k];
+  reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
+  for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
+  if (tracker) freeTracker(tracker);
+  tracker = makeTracker(m);
+  let extra = "";
+  if (window.AR3D) {
+    for (const k of Object.keys(r.zones)) AR3D.remove(k, true);
+    const info = AR3D.setGrid(r, proc.width, proc.height);
+    extra = ` · câmera a ~${Math.round(info.distM * 100)} cm do tapete`;
+  }
+  setMenu(false);                 // libera a tela para ver os monstros
+  setStatus(`${r.virtual ? "Campo virtual fixado" : "Tapete analisado em " + dt + " ms"}: 14 zonas${extra}. Confira as casas verdes e coloque cartas.`, "ok");
+  updateButtons();
+}
+
 $("btn-reg").addEventListener("click", () => {
   const m = grabFrame(); if (!m) return;
   setStatus("Procurando as 14 zonas da sua metade…", "warn");
@@ -143,26 +162,79 @@ $("btn-reg").addEventListener("click", () => {
     let r;
     try { r = registerNearHalf(m); } catch (e) { r = { ok: false, error: "erro interno: " + e.message }; }
     const dt = Math.round(performance.now() - t0);
-    if (r.ok) {
-      for (const k in lastPatch) delete lastPatch[k];
-      reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
-      for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
-      if (tracker) freeTracker(tracker);
-      tracker = makeTracker(m);
-      let extra = "";
-      if (window.AR3D) {
-        for (const k of Object.keys(r.zones)) AR3D.remove(k, true);
-        const info = AR3D.setGrid(r, proc.width, proc.height);
-        extra = ` · câmera a ~${Math.round(info.distM * 100)} cm do tapete`;
-      }
-      setMenu(false);                 // libera a tela para ver os monstros
-      setStatus(`Cadastro OK em ${dt} ms: 14 zonas (câmera ${video.videoWidth}×${video.videoHeight})${extra}. Coloque cartas na sua metade.`, "ok");
-    } else {
-      setStatus(`Não deu (${r.error}). Dicas: sua metade inteira e vazia na tela, sem reflexo de luz forte. Tente de novo.`, "bad");
-    }
+    if (r.ok) applyRegistration(m, r, dt);
+    else setStatus(`Não deu (${r.error}). Tente de novo, ou use Menu → "Campo virtual".`, "bad");
     m.delete(); updateButtons();
   }, 30);
 });
+
+// ---------- campo virtual (sem tapete), como no Quest: posiciona, ajusta e fixa ----------
+// Um campo do tamanho real é desenhado como se a câmera estivesse a "distância" cm da mesa, inclinada
+// "inclinação" graus. O jogador ajusta (deslizar o dedo move; controles mudam distância/giro/inclinação)
+// e toca em "Fixar campo": a partir daí o rastreamento usa os desenhos da própria mesa para mantê-lo no lugar.
+let vf = null;                      // { dist, rot, tilt, off:[x,z] em metros }
+const VF_PITCH = [0.072, 0.102];
+function vfH() {
+  const W = proc.width, H = proc.height, hf = 68;
+  const f = (W / 2) / Math.tan((hf * Math.PI) / 360), cx = W / 2, cy = H / 2;
+  const el = (vf.tilt * Math.PI) / 180, d = vf.dist;
+  const cam = [0, d * Math.sin(el), d * Math.cos(el)];                 // câmera olhando para a origem da mesa
+  const fwd = [-cam[0] / d, -cam[1] / d, -cam[2] / d];
+  let right = [fwd[2], 0, -fwd[0]]; const rn = Math.hypot(...right); right = right.map((v) => -v / rn);
+  const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
+  const R = [right, up.map((v) => -v), fwd];                            // linhas: eixos da câmera (x dir., y baixo, z frente)
+  const t = R.map((row) => -(row[0] * cam[0] + row[1] * cam[1] + row[2] * cam[2]));
+  const c = Math.cos((vf.rot * Math.PI) / 180), sn = Math.sin((vf.rot * Math.PI) / 180);
+  // grade (k, rr) -> mesa (X, Z) em metros: girada e deslocada
+  const G = (k, rr) => { const x = (k - 3) * VF_PITCH[0], z = (rr - 0.5) * VF_PITCH[1]; return [c * x - sn * z + vf.off[0], sn * x + c * z + vf.off[1]]; };
+  const proj = ([X, Z]) => { const pc = R.map((row, i) => row[0] * X + row[2] * Z + t[i]); return [f * pc[0] / pc[2] + cx, f * pc[1] / pc[2] + cy]; };
+  const src = [], dst = [];
+  for (const [k, rr] of [[-0.5, -0.5], [6.5, -0.5], [6.5, 1.5], [-0.5, 1.5]]) { src.push(k, rr); dst.push(...proj(G(k, rr))); }
+  const sM = cv.matFromArray(4, 1, cv.CV_32FC2, src), dM = cv.matFromArray(4, 1, cv.CV_32FC2, dst);
+  const M = cv.getPerspectiveTransform(sM, dM); const Hh = Array.from(M.data64F); sM.delete(); dM.delete(); M.delete();
+  return { H: Hh, proj, G };
+}
+function vfShow(on) {
+  $("vf-panel").hidden = !on;
+  $("btn-vf").textContent = on ? "Cancelar campo virtual" : "Campo virtual (sem tapete)";
+}
+function vfLabel() {
+  $("vf-dist-val").textContent = Math.round(vf.dist * 100) + " cm";
+  $("vf-rot-val").textContent = Math.round(vf.rot) + "°";
+  $("vf-tilt-val").textContent = Math.round(vf.tilt) + "°";
+}
+$("btn-vf").addEventListener("click", () => {
+  if (!cvReady || !camReady) return;
+  if (vf) { vf = null; vfShow(false); setStatus("Campo virtual cancelado.", "warn"); return; }
+  const m0 = grabFrame(); if (!m0) return; m0.delete();          // garante o tamanho real do quadro de processamento
+  vf = { dist: 0.55, rot: 0, tilt: 50, off: [0, 0] };
+  for (const id of ["vf-dist", "vf-rot", "vf-tilt"]) $(id).value = { "vf-dist": 55, "vf-rot": 0, "vf-tilt": 50 }[id];
+  vfLabel(); vfShow(true); setMenu(false);
+  setStatus("Ajuste o campo: deslize o dedo para mover; use Distância, Girar e Inclinação. Depois toque em Fixar campo.", "warn");
+});
+$("vf-dist").addEventListener("input", (e) => { vf.dist = e.target.value / 100; vfLabel(); });
+$("vf-rot").addEventListener("input", (e) => { vf.rot = Number(e.target.value); vfLabel(); });
+$("vf-tilt").addEventListener("input", (e) => { vf.tilt = Number(e.target.value); vfLabel(); });
+let vfDrag = null;
+overlay.style.pointerEvents = "auto";
+overlay.style.touchAction = "none";
+overlay.addEventListener("pointerdown", (e) => { if (vf) { vfDrag = { x: e.clientX, y: e.clientY, off: [...vf.off] }; overlay.setPointerCapture(e.pointerId); } });
+overlay.addEventListener("pointermove", (e) => {
+  if (!vf || !vfDrag) return;
+  // converte o arrasto da tela em metros na mesa (escala aproximada no centro do campo)
+  const vm = viewMap(), { proj, G } = vfH();
+  const a = proj(G(3, 0.5)), b = proj(G(4, 0.5)), pxPerM = Math.hypot(b[0] - a[0], b[1] - a[1]) / VF_PITCH[0] * vm.s;
+  vf.off = [vfDrag.off[0] + (e.clientX - vfDrag.x) / pxPerM, vfDrag.off[1] + (e.clientY - vfDrag.y) / pxPerM];
+});
+overlay.addEventListener("pointerup", () => { vfDrag = null; });
+$("vf-fix").addEventListener("click", () => {
+  const m = grabFrame(); if (!m) return;
+  const r = registerFromH(vfH().H);
+  vf = null; vfShow(false);
+  applyRegistration(m, r, 0);
+  m.delete();
+});
+
 function setMenu(open) { $("panel").hidden = !open; $("btn-menu").setAttribute("aria-expanded", String(open)); $("btn-menu").textContent = open ? "✕ Fechar menu" : "☰ Menu"; }
 $("btn-menu").addEventListener("click", () => setMenu($("panel").hidden));
 $("btn-zones").addEventListener("click", () => { showZones = !showZones; $("btn-zones").textContent = "Zonas: " + (showZones ? "ligadas" : "desligadas"); });
@@ -361,6 +433,18 @@ function loop(t) {
   const W = overlay.clientWidth, H = overlay.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
   if (overlay.width !== Math.round(W * dpr)) { overlay.width = Math.round(W * dpr); overlay.height = Math.round(H * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  if (vf && cvReady && proc.width) {
+    const vm = viewMap(), { H } = vfH();
+    ctx.lineWidth = 2;
+    for (let rr = -1; rr < 2; rr++) for (let k = 0; k < 7; k++) {
+      if (rr === -1 && k !== 2 && k !== 4) continue;                   // fileira do meio: só as 2 Zonas de Monstro Extra
+      const q = [[k - 0.43, rr - 0.43], [k + 0.43, rr - 0.43], [k + 0.43, rr + 0.43], [k - 0.43, rr + 0.43]].map(([x, y]) => P(vm, applyH(H, x, y)));
+      ctx.strokeStyle = rr === -1 ? "rgba(120,160,255,0.95)" : rr === 0 ? "rgba(255,170,80,0.95)" : "rgba(80,230,200,0.95)";
+      ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.stroke();
+    }
+    const o = [[-0.6, -1.6], [6.6, -1.6], [6.6, 1.6], [-0.6, 1.6]].map(([x, y]) => P(vm, applyH(H, x, y)));
+    ctx.strokeStyle = "rgba(61,220,132,0.9)"; ctx.beginPath(); o.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.stroke();
+  }
   if (!reg || !cvReady) return;
   if (t - lastProc > 110) {                 // ~9 leituras por segundo
     const t0 = performance.now(); processFrame(); const dt = performance.now() - t0;

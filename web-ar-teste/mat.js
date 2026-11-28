@@ -462,4 +462,19 @@ function identifyCard(idx, rgbaHi, quad) {
   return { best, second, ranking };
 }
 
-if (typeof module !== "undefined") module.exports = { loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+// ---------------------------------------------------------------- campo a partir de uma homografia conhecida
+// Usado pelo CAMPO VIRTUAL: a grade (coluna k, fileira rr) -> imagem vem da posição que o jogador ajustou.
+// Medidas padrão de um campo: zona 62 × 89 mm (carta com sleeve), passo 72 × 102 mm.
+const FIELD_PITCH_M = [0.072, 0.102], ZONE_M = [0.062, 0.089];
+function registerFromH(H) {
+  const zones = {};
+  for (let rr = 0; rr < 2; rr++) for (let k = 0; k < 7; k++) {
+    const q = [[k - 0.5, rr - 0.5], [k + 0.5, rr - 0.5], [k + 0.5, rr + 0.5], [k - 0.5, rr + 0.5]].map(([x, y]) => applyH(H, x, y));
+    zones[ROLE_ROWS[rr][k]] = { quad: q, center: applyH(H, k, rr), k, rr };
+  }
+  const pitchX = Math.hypot(...[0, 1].map((i) => applyH(H, 4, 0.5)[i] - applyH(H, 2, 0.5)[i])) / 2;
+  const pitchZ = Math.hypot(...[0, 1].map((i) => applyH(H, 3, 1)[i] - applyH(H, 3, 0)[i]));
+  return { ok: true, virtual: true, H, zones, sPx: pitchX * ZONE_M[0] / FIELD_PITCH_M[0], lPx: pitchZ * ZONE_M[1] / FIELD_PITCH_M[1] };
+}
+
+if (typeof module !== "undefined") module.exports = { registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

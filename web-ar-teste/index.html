@@ -3,11 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Teste de AR — Yu-Gi-Oh! na mesa (v0.9)</title>
+<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.0)</title>
 <style>
   :root { color-scheme: dark; --bg:#05080c; --fg:#e8eef5; --muted:#93a3b3; --you:#36c2ff; --ok:#3ddc84; --warn:#f2c14e; --bad:#ff5a6e; }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
+  #vf-panel { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(64px + env(safe-area-inset-bottom,0px)); z-index: 6;
+              display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center; max-width: calc(100% - 24px);
+              background: #0b141de6; border: 1px solid #ffffff33; border-radius: 12px; padding: 8px 12px; font-size: 13px; }
+  #vf-panel label { display: inline-flex; gap: 6px; align-items: center; }
+  #vf-panel input { width: 110px; }
+  #top, #lp { pointer-events: none; }            /* as barras não bloqueiam toques no campo */
+  #top button, #top select, #top label, #top input { pointer-events: auto; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
   #stage { position: fixed; inset: 0; }
   video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -49,12 +56,13 @@
 <div id="top">
   <div class="row">
     <button id="btn-menu" aria-expanded="true" aria-controls="panel">☰ Menu</button>
-    <button id="btn-reg" class="primary" disabled>Cadastrar minha metade</button>
+    <button id="btn-reg" class="primary" disabled>Analisar tapete</button>
     <button id="btn-attack" disabled>Atacar</button>
     <button id="btn-damage" disabled>Dano</button>
   </div>
   <div id="panel">
     <div class="row">
+      <button id="btn-vf" disabled>Campo virtual (sem tapete)</button>
       <button id="btn-zones" disabled>Zonas: ligadas</button>
       <button id="btn-save" disabled>Salvar foto p/ diagnóstico</button>
       <button id="btn-destroy" disabled>Destruir</button>
@@ -80,6 +88,12 @@
   <div id="status">Carregando a visão computacional (≈10 MB, só na primeira vez)…</div>
 </div>
 
+<div id="vf-panel" hidden>
+  <label>Distância <input id="vf-dist" type="range" min="25" max="100" value="55"> <b id="vf-dist-val">55 cm</b></label>
+  <label>Girar <input id="vf-rot" type="range" min="-60" max="60" value="0"> <b id="vf-rot-val">0°</b></label>
+  <label>Inclinação <input id="vf-tilt" type="range" min="25" max="85" value="50"> <b id="vf-tilt-val">50°</b></label>
+  <button id="vf-fix" class="primary">Fixar campo</button>
+</div>
 <div id="lp">
   <div class="me"><small>Você</small><b id="lp-me">8000</b></div>
   <div class="opp" style="text-align:right"><small>Oponente</small><b id="lp-opp">8000</b></div>
