@@ -143,7 +143,7 @@ function grabFrame() {
 function applyRegistration(m, r, dt) {
   for (const k in lastPatch) delete lastPatch[k];
   reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
-  for (const k of Object.keys(cards)) dropCard(k); gOff = [0, 0]; lastHg = null;
+  for (const k of Object.keys(cards)) dropCard(k); gOff = [0, 0]; lastHg = null; lastHtrack = [1, 0, 0, 0, 1, 0, 0, 0, 1];
   for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
   if (tracker) freeTracker(tracker);
   tracker = makeTracker(m);
@@ -265,9 +265,19 @@ function inv3(m) {
 // Correção pelas cartas: desloca a grade gOff casas dentro do próprio plano da mesa.
 function corrected(Htrack) { return mul3(Htrack, mul3(reg.H, mul3([1, 0, gOff[0], 0, 1, gOff[1], 0, 0, 1], inv3(reg.H)))); }
 function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
+// Mesa lisa (campo virtual) ou suporte: o rastreador acha poucos pontos ou nenhum. Aí a câmera é dada como parada
+// (a grade fica onde estava) em vez de "perder o tapete" ou tremer com pontos de ruído. As cartas reconhecidas
+// continuam corrigindo a grade (gOff). Leitura fraca (< 40 pontos) que mexeria a grade só um pouco também é ignorada.
+let lastHtrack = null;
+const WEAK_INLIERS = 40, HOLD_PX = 4;
+function cornerMove(Ha, Hb) {
+  const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
+  return Math.max(...ref.map((p) => { const a = apH(Ha, p), b = apH(Hb, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
+}
 function proposeTracking(m) {
-  const r = trackFrame(tracker, m);
-  if (!r) return null;
+  let r = trackFrame(tracker, m);
+  if (r && lastHtrack && r.inliers < WEAK_INLIERS && cornerMove(r.H, lastHtrack) < HOLD_PX) { acceptKey(tracker, r, false); r = null; }
+  if (!r) { if (!lastHtrack) return null; r = { H: lastHtrack, inliers: 0, held: true, pending: null }; }
   r.Htrack = r.H;
   // As cartas já reconhecidas são marcos fixos na mesa: onde elas aparecem mostra quanto o rastreamento escorregou.
   const list = Object.values(cards);
@@ -332,7 +342,7 @@ function processFrame() {
   rejected = 0;
   acceptKey(tracker, prop.r, true);
   acceptTracking(prop.r);
-  readZones = prop.zones; lastHg = mul3(prop.r.H, reg.H);
+  readZones = prop.zones; lastHg = mul3(prop.r.H, reg.H); lastHtrack = prop.r.Htrack;
   lastFrameForId = m;                         // usado pela identificação de cartas (liberado por ela)
   for (const [k, key] of Object.entries(obs)) {
     const mot = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k];
