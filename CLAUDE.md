@@ -80,6 +80,7 @@ AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
     - guarda o modelo da carta em `cards[k]`;
     - `proposeTracking` segue as cartas e corrige a deriva da grade com `gOff` (passo limitado a 0,25 casa, ganho 0,7, só com score ≥ 0,6).
   - `ar3d.js`: `setAnchor(k,[gk,gr])`, para o monstro ficar no centro real da carta.
+- **Em andamento v1.7 (não implementado):** fixedCam + guarda de deformação (área/proporção >15% → mantém H) + botão "Câmera parada"; defesa: `findCardNear` aceita carta deitada (def:true), AnimationMixer Summon/Idle/Defense/Defense_Idle; modelos em Downloads\Modelos 3D\animados (nunca no repo).
 - **Próximo passo:**
   1. Usuário testar a v1.6 no celular (campo virtual → ajustar mais ou menos → Fixar campo). Ele reclamou (v1.2): reconhecer demora (v1.3 ataca isso); campo demora a sincronizar; "Fixar campo" ruim. Quer suporte MAIS PERTO da mesa (talvez não caibam as 14 casas na imagem → "Analisar tapete" precisa delas).
   2. Pedir ao usuário fotos pelo botão "Salvar foto p/ diagnóstico" (quadro cru da câmera, sem sobreposição) ou um vídeo curto, para testar com dados reais.
