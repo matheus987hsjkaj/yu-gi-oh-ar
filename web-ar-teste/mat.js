@@ -12,8 +12,8 @@ const ROLE_ROWS = [
 ];
 
 // ---------------------------------------------------------------- candidatos
-function findCandidates(rgba) {
-  const W = rgba.cols, H = rgba.rows, amin = 0.0012 * W * H, amax = 0.09 * W * H;
+function findCandidates(rgba, aminF = 0.0012, amaxF = 0.09) {
+  const W = rgba.cols, H = rgba.rows, amin = aminF * W * H, amax = amaxF * W * H;
   const gray = new cv.Mat(), eq = new cv.Mat();
   cv.cvtColor(rgba, gray, cv.COLOR_RGBA2GRAY);
   const clahe = new cv.CLAHE(3.0, new cv.Size(8, 8));
@@ -477,4 +477,71 @@ function registerFromH(H) {
   return { ok: true, virtual: true, H, zones, sPx: pitchX * ZONE_M[0] / FIELD_PITCH_M[0], lPx: pitchZ * ZONE_M[1] / FIELD_PITCH_M[1] };
 }
 
-if (typeof module !== "undefined") module.exports = { registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+
+// ---------------------------------------------------------------- carta como âncora
+// A mesa é "achatada" (vista de cima, em mm) a partir da homografia grade->imagem. Assim a carta volta a ter
+// a proporção real (59 × 86) mesmo com o celular bem inclinado, e pode ser achada e seguida com precisão.
+const PITCH_MM = [72, 102];
+/** Vista de cima ao redor do ponto (gk, gr) da grade. ppm = pixels por mm. */
+function rectify(rgba, Hg, gk, gr, halfK, halfR, ppm) {
+  const W = Math.round(2 * halfK * PITCH_MM[0] * ppm), H = Math.round(2 * halfR * PITCH_MM[1] * ppm);
+  const G = [1 / (ppm * PITCH_MM[0]), 0, gk - halfK, 0, 1 / (ppm * PITCH_MM[1]), gr - halfR, 0, 0, 1];
+  const M = mul3(Hg, G);                                   // pixel da vista de cima -> pixel da imagem
+  const Mm = cv.matFromArray(3, 3, cv.CV_64F, M), out = new cv.Mat();
+  cv.warpPerspective(rgba, out, Mm, new cv.Size(W, H), cv.INTER_LINEAR | cv.WARP_INVERSE_MAP, cv.BORDER_REPLICATE);
+  Mm.delete();
+  return { img: out, W, H, toGrid: (u, v) => [gk - halfK + u / (ppm * PITCH_MM[0]), gr - halfR + v / (ppm * PITCH_MM[1])] };
+}
+/** Procura uma carta perto do ponto (gk, gr). Devolve { gk, gr, th, s, l } (centro na grade; ângulo; lados em mm) ou null. */
+function findCardNear(rgba, Hg, gk, gr) {
+  const ppm = 2, R = rectify(rgba, Hg, gk, gr, 1.1, 0.8, ppm);
+  const c = findCandidates(R.img, 0.05, 0.5); R.img.delete();
+  const ok = c.filter(([, , s, l]) => s / ppm > 45 && s / ppm < 75 && l / ppm > 66 && l / ppm < 108);
+  // agrupa candidatos iguais (vários limiares acham a mesma carta) e escolhe o grupo mais forte e mais central
+  const groups = [];
+  for (const r of ok) {
+    const g = groups.find((g) => Math.hypot(g.x - r[0], g.y - r[1]) < 0.3 * g.s);
+    if (g) g.m.push(r); else groups.push({ x: r[0], y: r[1], s: r[2], m: [r] });
+  }
+  let best = null;
+  for (const g of groups) {
+    const md = (i) => median(g.m.map((r) => r[i]));
+    const x = md(0), y = md(1), d = Math.hypot(x - R.W / 2, y - R.H / 2) / (ppm * 60);
+    const score = g.m.length / (1 + d * d);
+    if (!best || score > best.score) {
+      const th = 0.5 * Math.atan2(g.m.reduce((a, r) => a + r[5], 0), g.m.reduce((a, r) => a + r[4], 0));
+      best = { score, x, y, th, s: md(2) / ppm, l: md(3) / ppm };
+    }
+  }
+  if (!best) return null;
+  const [k, r] = R.toGrid(best.x, best.y);
+  return { gk: k, gr: r, th: best.th, s: best.s, l: best.l };
+}
+/** Cantos da carta na imagem (para recortar e identificar), ampliados por "grow". */
+function cardQuad(Hg, card, grow) {
+  const ul = [Math.cos(card.th), Math.sin(card.th)], us = [-ul[1], ul[0]], s = (card.s * grow) / 2, l = (card.l * grow) / 2;
+  return [[-s, -l], [s, -l], [s, l], [-s, l]].map(([a, b]) => {
+    const dx = a * us[0] + b * ul[0], dz = a * us[1] + b * ul[1];
+    return applyH(Hg, card.gk + dx / PITCH_MM[0], card.gr + dz / PITCH_MM[1]);
+  });
+}
+const TRK_PPM = 1;
+/** Guarda a aparência da carta (vista de cima) para segui-la nos próximos quadros. */
+function cardTemplate(rgba, Hg, card) {
+  const bw = Math.abs(card.s * Math.cos(card.th)) + Math.abs(card.l * Math.sin(card.th));   // caixa da carta em mm
+  const bh = Math.abs(card.s * Math.sin(card.th)) + Math.abs(card.l * Math.cos(card.th));
+  const R = rectify(rgba, Hg, card.gk, card.gr, (bw / 2) / PITCH_MM[0], (bh / 2) / PITCH_MM[1], TRK_PPM);
+  const g = new cv.Mat(); cv.cvtColor(R.img, g, cv.COLOR_RGBA2GRAY); R.img.delete();
+  return g;
+}
+/** Acha a carta de novo perto de onde ela estava (gk, gr). Devolve { gk, gr, score }. */
+function trackCard(rgba, Hg, gk, gr, tpl) {
+  const R = rectify(rgba, Hg, gk, gr, 0.62 + tpl.cols / 2 / PITCH_MM[0], 0.45 + tpl.rows / 2 / PITCH_MM[1], TRK_PPM);
+  const g = new cv.Mat(), res = new cv.Mat(); cv.cvtColor(R.img, g, cv.COLOR_RGBA2GRAY); R.img.delete();
+  cv.matchTemplate(g, tpl, res, cv.TM_CCOEFF_NORMED);
+  const mm = cv.minMaxLoc(res); g.delete(); res.delete();
+  const [k, r] = R.toGrid(mm.maxLoc.x + tpl.cols / 2, mm.maxLoc.y + tpl.rows / 2);
+  return { gk: k, gr: r, score: mm.maxVal };
+}
+
+if (typeof module !== "undefined") module.exports = { rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

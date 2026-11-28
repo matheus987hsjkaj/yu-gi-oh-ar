@@ -49,13 +49,12 @@ AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
 - Servidor: `python3 -m http.server 8766`, rodando na raiz do repositório.
 - Playwright Chromium com câmera falsa: `--use-file-for-fake-video-capture=x.mjpeg`.
   - O vídeo precisa ser yuvj420p e roda a 30 fps.
-  - Os scripts de teste estavam no scratchpad da conversa antiga (`pw_vf.js` e outros) e podem ter sumido. Recriar curtos.
+  - Os scripts de teste ficam no scratchpad (`pw_vf.js`, `t_ancora.js` = teste sintético da carta-âncora) e podem ter sumido. Recriar curtos.
 - Testes da visão em Node: `require('lib/opencv-4.10.0.js')` + `require('mat.js')`.
 
 ## Estado atual (2026-11-28)
-- **`main` = v1.0** (no ar):
-  - menu → "Campo virtual (sem tapete)": arrastar para mover, controles Distância/Girar/Inclinação, botão "Fixar campo";
-  - botão principal "Analisar tapete".
+- **`main` = v1.1** (no ar): v1.0 + a carta vira âncora (branch `wip-carta-ancora` mesclado).
+  - v1.0: menu → "Campo virtual (sem tapete)" (arrastar, Distância/Girar/Inclinação, "Fixar campo"); botão "Analisar tapete".
 - **Teste do usuário na v1.0** (prints do celular): ruim.
   1. Campo virtual na mesa lisa e escura: a grade escorrega, porque há pouca textura para o ORB.
   2. O tapete analisado também fica desalinhado e escorrega.
@@ -65,7 +64,7 @@ AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
   - A falha vem do recorte pela *casa* deslocada.
   - Com o celular baixo, a carta aparece quase quadrada, então o filtro de proporção 59:86 na imagem falha.
   - Busca da arte no quadro inteiro: só ruído. Não usar.
-- **Branch `wip-carta-ancora` (NÃO TESTADO; só passou em `node --check`):** a carta vira âncora.
+- **v1.1 — carta como âncora.** Testado só em Node com cena sintética (cartas desenhadas, mesa escura): carta achada com erro < 1 mm e 0,5°, cantos ≤ 1,4 px, celular baixo e alto, grade deslocada até 0,45 casa; correção `gOff` com deriva de 0,02 casa/quadro: erro máx. 1,2 mm (sem correção, 70 mm). A página carrega sem erro de JS. NÃO testados: fluxo com câmera na página e identificação com artes reais. Limite: carta a mais de 55 mm do centro da zona é ignorada (~0,5 casa de deriva).
   - `mat.js`: `rectify` (vista de cima em mm pela homografia), `findCardNear`, `cardQuad`, `cardTemplate`, `trackCard` (matchTemplate na vista de cima).
   - `app.js`:
     - `identifyZone` acha a carta perto da zona, recorta a CARTA e identifica;
@@ -73,9 +72,8 @@ AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
     - `proposeTracking` segue as cartas e corrige a deriva da grade com `gOff` (passo limitado a 0,25 casa, ganho 0,7, só com score ≥ 0,6).
   - `ar3d.js`: `setAnchor(k,[gk,gr])`, para o monstro ficar no centro real da carta.
 - **Próximo passo:**
-  1. Testar o branch com o vídeo sintético. Se faltar, gerar com um script Python simples de cena, com cartas.
-  2. Corrigir, mesclar no `main` como v1.1 e publicar.
-  3. Pedir ao usuário fotos pelo botão "Salvar foto p/ diagnóstico" (quadro cru da câmera, sem sobreposição) ou um vídeo curto, para testar com dados reais.
+  1. Usuário testar a v1.1 no celular.
+  2. Pedir ao usuário fotos pelo botão "Salvar foto p/ diagnóstico" (quadro cru da câmera, sem sobreposição) ou um vídeo curto, para testar com dados reais.
 - **Depois:**
   - ler as Zonas de Monstro Extra;
   - pontos de vida dentro da página de AR;

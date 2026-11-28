@@ -11,6 +11,9 @@ const N_CONFIRM_MONSTER = 5;        // monstros: um pouco mais (~0,5 s) para a m
 let cvReady = false, camReady = false, showZones = true;
 let reg = null;                     // resultado do cadastro (zonas no quadro do cadastro)
 let tracker = null;                 // rastreador do tapete (pontos do quadro do cadastro)
+const cards = {};                  // zona -> carta achada: { fk, fr (lugar fixo na grade), th, s, l, tpl }
+let gOff = [0, 0];                  // correção da grade medida pelas próprias cartas (em casas)
+let lastHg = null;                  // grade -> imagem (exata) do último quadro aceito
 let Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1];   // homografia quadro do cadastro -> quadro atual (suavizada)
 let curZones = null;                // zonas reposicionadas no quadro atual (suavizadas, para desenhar)
 let readZones = null;               // zonas exatas do quadro atual (para ler)
@@ -140,6 +143,7 @@ function grabFrame() {
 function applyRegistration(m, r, dt) {
   for (const k in lastPatch) delete lastPatch[k];
   reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
+  for (const k of Object.keys(cards)) dropCard(k); gOff = [0, 0]; lastHg = null;
   for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
   if (tracker) freeTracker(tracker);
   tracker = makeTracker(m);
@@ -254,12 +258,34 @@ let lastInfo = {};         // mais que isso mudando de uma vez = foi a câmera, 
 let smoothPts = null;
 
 // Posição do tapete PROPOSTA pelo rastreador (ainda não aceita).
+function inv3(m) {
+  const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+  return [A, -(b * i - c * h), b * f - c * e, B, a * i - c * g, -(a * f - c * d), C, -(a * h - b * g), a * e - b * d].map((v) => v / det);
+}
+// Correção pelas cartas: desloca a grade gOff casas dentro do próprio plano da mesa.
+function corrected(Htrack) { return mul3(Htrack, mul3(reg.H, mul3([1, 0, gOff[0], 0, 1, gOff[1], 0, 0, 1], inv3(reg.H)))); }
+function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
 function proposeTracking(m) {
   const r = trackFrame(tracker, m);
   if (!r) return null;
-  const zones = {};
-  for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(r.H, p)) };
-  return { r, zones };
+  r.Htrack = r.H;
+  // As cartas já reconhecidas são marcos fixos na mesa: onde elas aparecem mostra quanto o rastreamento escorregou.
+  const list = Object.values(cards);
+  if (list.length) {
+    const Hg = mul3(corrected(r.Htrack), reg.H);
+    let dk = 0, dr = 0, n = 0;
+    for (const c of list) {
+      const t = trackCard(m, Hg, c.fk, c.fr, c.tpl);
+      c.score = t.score;
+      if (t.score >= 0.6) { dk += t.gk - c.fk; dr += t.gr - c.fr; n++; }
+    }
+    if (n) {
+      const lim = (v) => Math.max(-0.25, Math.min(0.25, v));
+      gOff = [gOff[0] + 0.7 * lim(dk / n), gOff[1] + 0.7 * lim(dr / n)];
+    }
+  }
+  r.H = corrected(r.Htrack);
+  return { r, zones: zonesFor(r.H) };
 }
 
 // Aceita a posição: suaviza para desenhar e atualiza a câmera 3D.
@@ -306,7 +332,7 @@ function processFrame() {
   rejected = 0;
   acceptKey(tracker, prop.r, true);
   acceptTracking(prop.r);
-  readZones = prop.zones;
+  readZones = prop.zones; lastHg = mul3(prop.r.H, reg.H);
   lastFrameForId = m;                         // usado pela identificação de cartas (liberado por ela)
   for (const [k, key] of Object.entries(obs)) {
     const mot = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k];
@@ -342,10 +368,28 @@ function grabHiRes() {
 function identifyZone(k) {
   const st = track[k].state; if (!st || !readZones) return;
   const s = video.videoWidth / proc.width;
+  // 1) acha a própria carta perto da zona (vista de cima: proporção real mesmo com o celular inclinado)
+  const z = reg.zones[k];
+  let found = null, lo = null;
+  if (lastHg) {
+    lo = grabFrame();
+    try { found = findCardNear(lo, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
+    if (found && Math.hypot((found.gk - z.k) * 72, (found.gr - z.rr) * 102) > 55) found = null;   // longe demais: é de outra zona
+  }
+  // 2) identifica a arte recortando a CARTA (não a casa); se não achou a carta, usa a casa
   const hi = grabHiRes();
   let r = null;
-  try { r = identifyCard(cardIndex, hi, readZones[k].quad.map(([x, y]) => [x * s, y * s])); } catch (e) { console.error(e); }
+  try {
+    const quad = found ? cardQuad(lastHg, found, 1.1) : readZones[k].quad;
+    r = identifyCard(cardIndex, hi, quad.map(([x, y]) => [x * s, y * s]));
+  } catch (e) { console.error(e); }
   hi.delete();
+  if (found && lo) {
+    if (cards[k]) dropCard(k);
+    cards[k] = { fk: found.gk, fr: found.gr, th: found.th, s: found.s, l: found.l, tpl: cardTemplate(lo, lastHg, found) };
+    AR3D.setAnchor(k, [found.gk, found.gr]);          // o monstro fica em cima da carta, não no centro da casa
+  }
+  if (lo) lo.delete();
   const ok = r && r.best && r.best.score >= ID_MIN && r.second.score <= r.best.score / 2;
   const id = idState[k] || (idState[k] = { tries: 0 });
   if (ok) {
@@ -362,6 +406,7 @@ function identifyZone(k) {
     setStatus("Não reconheci a carta" + (r && r.best ? ` (melhor palpite: ${r.best.name}, ${r.best.score} pontos)` : "") + ".", "warn");
   }
 }
+function dropCard(k) { const c = cards[k]; if (!c) return; c.tpl.delete(); delete cards[k]; if (window.AR3D) AR3D.setAnchor(k, null); }
 function onZoneChange(k, old, now) {
   if (!window.AR3D || !k.startsWith("MONSTER")) return;
   if (!old && now) {
@@ -369,7 +414,7 @@ function onZoneChange(k, old, now) {
     idState[k] = { tries: 0 };
     if (cardIndex) setTimeout(() => identifyZone(k), 0);
     else { const fb = $("model-pick").value; if (fb) AR3D.summon(k, fb, now); else AR3D.summonLabel(k, "?", now, "índice de cartas não carregado"); }
-  } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; AR3D.remove(k); }
+  } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; dropCard(k); AR3D.remove(k); }
   else if (old && now) AR3D.setPosition(k, now);
   for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;
 }

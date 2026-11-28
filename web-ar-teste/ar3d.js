@@ -94,6 +94,9 @@ export function setGrid(reg, frameW, frameH) {
 }
 
 /** Recalcula a câmera para uma nova homografia grade->imagem (rastreamento: o celular se mexeu). */
+const anchors = {};
+/** Centro real da carta na grade (casas), ou null para voltar ao centro da zona. */
+export function setAnchor(key, g) { if (g) anchors[key] = g; else delete anchors[key]; }
 export function updatePose(Hg) {
   if (!grid) return null;
   const Hw = mat3mul(Hg, grid.A);
@@ -123,8 +126,9 @@ export function updatePose(Hg) {
   // que a câmera vê EXATAMENTE onde a homografia diz que a zona está — a base do monstro cai sobre a carta.
   const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
   for (const [key, z] of Object.entries(grid.zones)) {
-    const w = Hg[6] * z.k + Hg[7] * z.rr + Hg[8];
-    const px = (Hg[0] * z.k + Hg[1] * z.rr + Hg[2]) / w, py = (Hg[3] * z.k + Hg[4] * z.rr + Hg[5]) / w;
+    const [gk, gr] = anchors[key] || [z.k, z.rr];          // carta achada: usa o centro real dela
+    const w = Hg[6] * gk + Hg[7] * gr + Hg[8];
+    const px = (Hg[0] * gk + Hg[1] * gr + Hg[2]) / w, py = (Hg[3] * gk + Hg[4] * gr + Hg[5]) / w;
     ray.setFromCamera(new THREE.Vector2((px / W) * 2 - 1, 1 - (py / H) * 2), camera);
     if (ray.ray.intersectPlane(plane, hit)) {
       z.x = hit.x; z.z = hit.z;
