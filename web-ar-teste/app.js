@@ -205,20 +205,43 @@ function vfShow(on) {
 function vfLabel() {
   $("vf-dist-val").textContent = Math.round(vf.dist * 100) + " cm";
   $("vf-rot-val").textContent = Math.round(vf.rot) + "°";
-  $("vf-tilt-val").textContent = Math.round(vf.tilt) + "°";
+  $("vf-tilt-val").textContent = Math.round(vf.tilt) + "°" + (vf.autoTilt && tiltSensorOn ? " (sensor)" : "");
 }
 $("btn-vf").addEventListener("click", () => {
   if (!cvReady || !camReady) return;
   if (vf) { vf = null; vfShow(false); setStatus("Campo virtual cancelado.", "warn"); return; }
   const m0 = grabFrame(); if (!m0) return; m0.delete();          // garante o tamanho real do quadro de processamento
-  vf = { dist: 0.55, rot: 0, tilt: 50, off: [0, 0] };
+  vf = { dist: 0.55, rot: 0, tilt: 50, off: [0, 0], autoTilt: true };
+  startTiltSensor();
   for (const id of ["vf-dist", "vf-rot", "vf-tilt"]) $(id).value = { "vf-dist": 55, "vf-rot": 0, "vf-tilt": 50 }[id];
   vfLabel(); vfShow(true); setMenu(false);
   setStatus("Ajuste o campo: deslize o dedo para mover; use Distância, Girar e Inclinação. Depois toque em Fixar campo.", "warn");
 });
 $("vf-dist").addEventListener("input", (e) => { vf.dist = e.target.value / 100; vfLabel(); });
 $("vf-rot").addEventListener("input", (e) => { vf.rot = Number(e.target.value); vfLabel(); });
-$("vf-tilt").addEventListener("input", (e) => { vf.tilt = Number(e.target.value); vfLabel(); });
+$("vf-tilt").addEventListener("input", (e) => { vf.tilt = Number(e.target.value); vf.autoTilt = false; vfLabel(); });   // mexeu à mão: o sensor para de mandar
+
+// Inclinação pelo sensor do celular: o quanto a câmera de trás aponta para baixo, a partir da gravidade.
+// Com R = Rz(alpha)·Rx(beta)·Ry(gamma), a gravidade no celular é [sen g·cos b, −sen b, −cos g·cos b] e a câmera
+// olha para −Z, então o ângulo abaixo do horizonte = asen(cos b · cos g). Vale em retrato e em paisagem.
+function cameraTiltDeg(beta, gamma) {
+  const b = (beta * Math.PI) / 180, g = (gamma * Math.PI) / 180;
+  return (Math.asin(Math.max(-1, Math.min(1, Math.cos(b) * Math.cos(g)))) * 180) / Math.PI;
+}
+let tiltSensorOn = false, tiltListening = false;   // tiltSensorOn: já chegou leitura do sensor
+function startTiltSensor() {
+  if (tiltListening || typeof DeviceOrientationEvent === "undefined") return;
+  tiltListening = true;
+  window.addEventListener("deviceorientation", (e) => {
+    if (!vf || !vf.autoTilt || e.beta == null || e.gamma == null) return;
+    tiltSensorOn = true;
+    const el = Math.max(25, Math.min(85, cameraTiltDeg(e.beta, e.gamma)));
+    vf.tilt += 0.3 * (el - vf.tilt);                         // suaviza o tremor do sensor
+    $("vf-tilt").value = Math.round(vf.tilt); vfLabel();
+  });
+  // iPhone só manda leituras depois de pedir permissão (no toque do botão); no Android já chegam
+  if (typeof DeviceOrientationEvent.requestPermission === "function") DeviceOrientationEvent.requestPermission().catch(() => {});
+}
 let vfDrag = null;
 overlay.style.pointerEvents = "auto";
 overlay.style.touchAction = "none";
