@@ -28,6 +28,7 @@ window.onOpenCvLoaded = async function () {
     if (cv instanceof Promise) window.cv = await cv;
     else if (!cv.Mat) await new Promise((r) => (cv.onRuntimeInitialized = r));
     cvReady = true;
+    loadIndex();
     setStatus(camReady ? "Pronto. Com a sua metade vazia, toque em Cadastrar." : "Visão computacional pronta. Abra a câmera.", "ok");
     updateButtons();
   } catch (e) { setStatus("Erro ao iniciar a visão computacional: " + e.message, "bad"); }
@@ -249,10 +250,54 @@ function processFrame() {
 let lastFrameForId = null;
 
 // ---------- monstros 3D ----------
+// Identificação: quando uma carta entra numa zona de monstro, recorta a zona em ALTA resolução
+// e procura a arte entre as cartas do deck (cartas-indice.json). Reconhecida + modelo → monstro 3D;
+// reconhecida sem modelo → painel com o nome; não reconhecida → painel "?".
+let cardIndex = null;
+const ID_MIN = 12;                  // pontos mínimos (medido: carta 22–31, zona vazia 0–8)
+const idState = {};                 // zona -> { tries, timer }
+async function loadIndex() {
+  try {
+    const r = await fetch("cartas-indice.json"); cardIndex = loadCardIndex(await r.json());
+  } catch (e) { cardIndex = null; console.error("índice de cartas", e); }
+}
+function grabHiRes() {
+  const c = grabHiRes.c || (grabHiRes.c = document.createElement("canvas"));
+  c.width = video.videoWidth; c.height = video.videoHeight;
+  c.getContext("2d", { willReadFrequently: true }).drawImage(video, 0, 0);
+  return cv.imread(c);
+}
+function identifyZone(k) {
+  const st = track[k].state; if (!st || !readZones) return;
+  const s = video.videoWidth / proc.width;
+  const hi = grabHiRes();
+  let r = null;
+  try { r = identifyCard(cardIndex, hi, readZones[k].quad.map(([x, y]) => [x * s, y * s])); } catch (e) { console.error(e); }
+  hi.delete();
+  const ok = r && r.best && r.best.score >= ID_MIN && r.second.score <= r.best.score / 2;
+  const id = idState[k] || (idState[k] = { tries: 0 });
+  if (ok) {
+    track[k].card = r.best;
+    const model = modelForPasscode(r.best.passcode);
+    if (model) AR3D.summon(k, model, st);
+    else AR3D.summonLabel(k, r.best.name, st, "sem modelo 3D ainda");
+    setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");
+  } else if (++id.tries < 4) {
+    id.timer = setTimeout(() => identifyZone(k), 500);       // tenta de novo (mão saindo, foco, etc.)
+  } else {
+    const fb = $("model-pick").value;
+    if (fb) AR3D.summon(k, fb, st); else AR3D.summonLabel(k, "?", st, "carta não reconhecida");
+    setStatus("Não reconheci a carta" + (r && r.best ? ` (melhor palpite: ${r.best.name}, ${r.best.score} pontos)` : "") + ".", "warn");
+  }
+}
 function onZoneChange(k, old, now) {
   if (!window.AR3D || !k.startsWith("MONSTER")) return;
-  if (!old && now) AR3D.summon(k, $("model-pick").value, now);
-  else if (old && !now) AR3D.remove(k);
+  if (!old && now) {
+    if (idState[k]) clearTimeout(idState[k].timer);
+    idState[k] = { tries: 0 };
+    if (cardIndex) setTimeout(() => identifyZone(k), 0);
+    else { const fb = $("model-pick").value; if (fb) AR3D.summon(k, fb, now); else AR3D.summonLabel(k, "?", now, "índice de cartas não carregado"); }
+  } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; AR3D.remove(k); }
   else if (old && now) AR3D.setPosition(k, now);
   for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;
 }

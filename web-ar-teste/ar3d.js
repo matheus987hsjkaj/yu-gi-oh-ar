@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf } from "./modelos-config.js";
+import { sizeOf, canonicalId } from "./modelos-config.js";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -59,7 +59,7 @@ export function addFiles(files) {
   const ids = [];
   for (const f of files) {
     if (!/\.glb$/i.test(f.name)) continue;
-    const id = f.name.replace(/\.glb$/i, "");
+    const id = canonicalId(f.name.replace(/\.glb$/i, ""));
     cache[id] = loader.loadAsync(URL.createObjectURL(f));
     if (!MODELS.find((m) => m.id === id)) MODELS.push({ id, name: id.replace(/[_-]+/g, " ") });
     ids.push(id);
@@ -162,6 +162,28 @@ function play(slot, name) {
   a.reset();
   if (name === "Idle") a.setLoop(THREE.LoopRepeat); else { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
   a.fadeIn(0.12).play(); slot.active = a;
+}
+
+/** Painel holográfico com texto (carta sem modelo 3D, ou não reconhecida). */
+export function summonLabel(key, text, position, sub) {
+  if (!grid || !grid.zones[key]) return;
+  remove(key, true);
+  const c = document.createElement("canvas"); c.width = 512; c.height = 256;
+  const g = c.getContext("2d");
+  g.fillStyle = "rgba(8,24,40,0.78)"; g.strokeStyle = "rgba(120,220,255,0.95)"; g.lineWidth = 8;
+  g.beginPath(); g.roundRect(8, 8, 496, 240, 24); g.fill(); g.stroke();
+  g.fillStyle = "#e8f6ff"; g.textAlign = "center"; g.textBaseline = "middle";
+  let size = 54; g.font = `700 ${size}px system-ui, sans-serif`;
+  while (g.measureText(text).width > 460 && size > 22) { size -= 2; g.font = `700 ${size}px system-ui, sans-serif`; }
+  g.fillText(text, 256, sub ? 108 : 128);
+  if (sub) { g.font = "500 30px system-ui, sans-serif"; g.fillStyle = "#9fd8ff"; g.fillText(sub, 256, 186); }
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false }));
+  spr.scale.set(0.09, 0.045, 1); spr.position.y = 0.05;
+  const slot = { key, root: new THREE.Group(), label: true, position };
+  const z = grid.zones[key]; slot.root.position.set(z.x, 0, z.z);
+  const halo = ring(0x36c2ff); slot.root.add(halo); slot.halo = halo; slot.root.add(spr);
+  scene.add(slot.root); live[key] = slot;
 }
 
 export function remove(key, instant) {

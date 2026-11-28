@@ -382,4 +382,84 @@ function acceptKey(tr, res, ok) {
 }
 function freeTracker(tr) { tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
 
-if (typeof module !== "undefined") module.exports = { acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+// ---------------------------------------------------------------- identificação da carta (pela arte)
+// Índice: pontos ORB das artes do deck (cartas-indice.json). A zona é recortada em ALTA resolução
+// (quadro original da câmera), e a arte é procurada ali: ORB é invariante a rotação, então serve
+// para ataque e defesa. Vence a arte com mais correspondências geometricamente consistentes.
+function loadCardIndex(json) {
+  // Todas as artes num só bloco de descritores: uma única busca por quadro (bem mais rápido).
+  const cards = [], owner = [], pts = [];
+  let total = 0; const chunks = [];
+  json.cards.forEach((c, ci) => {
+    const bytes = typeof Buffer !== "undefined" ? Buffer.from(c.des, "base64") : Uint8Array.from(atob(c.des), (ch) => ch.charCodeAt(0));
+    chunks.push(bytes); total += c.n;
+    for (let i = 0; i < c.n; i++) { owner.push(ci); pts.push([c.pts[2 * i], c.pts[2 * i + 1]]); }
+    cards.push({ passcode: c.passcode, name: c.name });
+  });
+  const all = new Uint8Array(total * 32); let off = 0; for (const b of chunks) { all.set(b, off); off += b.length; }
+  const des = cv.matFromArray(total, 32, cv.CV_8U, Array.from(all));
+  return { cards, owner, pts, des, orb: new cv.ORB(800), matcher: new cv.BFMatcher(cv.NORM_HAMMING, false) };
+}
+const ID_W = 360;
+const MAX_HAMMING = 55;
+// A arte encontrada precisa ter forma de arte de carta dentro da casa: quadrilátero convexo,
+// área entre 8% e 70% da casa e lados não muito desiguais. Coincidências aleatórias não passam.
+function plausibleArt(H, w, h) {
+  const q = [[0, 0], [320, 0], [320, 320], [0, 320]].map(([x, y]) => applyH(H, x, y));
+  if (!convex(q)) return false;
+  const a = Math.abs(polyArea(q)) / (w * h);
+  if (a < 0.08 || a > 0.7) return false;
+  const L = q.map((p, i) => Math.hypot(q[(i + 1) % 4][0] - p[0], q[(i + 1) % 4][1] - p[1]));
+  return Math.max(...L) / Math.min(...L) < 2.2;
+}
+/** rgbaHi: quadro em alta resolução; quad: casa da zona nesse quadro. Devolve {best, second, ranking}. */
+function identifyCard(idx, rgbaHi, quad) {
+  const w = ID_W, h = Math.round(ID_W * 1.35);
+  const src = cv.matFromArray(4, 1, cv.CV_32FC2, quad.flat()), dst = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, w, 0, w, h, 0, h]);
+  const M = cv.getPerspectiveTransform(src, dst), cell = new cv.Mat(), g = new cv.Mat();
+  cv.warpPerspective(rgbaHi, cell, M, new cv.Size(w, h), cv.INTER_LINEAR);
+  cv.cvtColor(cell, g, cv.COLOR_RGBA2GRAY);
+  const kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
+  idx.orb.detectAndCompute(g, none, kp, des);
+  const qpts = []; for (let i = 0; i < kp.size(); i++) { const p = kp.get(i).pt; qpts.push([p.x, p.y]); }
+  // 1 busca contra todas as artes; agrupa as correspondências por carta; RANSAC só nas 6 melhores.
+  const groups = new Map();
+  if (des.rows >= 10) {
+    const mv = new cv.DMatchVectorVector(); idx.matcher.knnMatch(des, idx.des, mv, 2);
+    for (let i = 0; i < mv.size(); i++) {
+      const m = mv.get(i);
+      if (m.size() === 2) {
+        const a = m.get(0), b = m.get(1);
+        // com milhares de descritores juntos o teste de razão descarta demais: usa distância absoluta
+        // (ORB: < ~55 de 256 bits) e deixa a verificação geométrica separar o certo do acaso
+        if (a.distance < MAX_HAMMING) {
+          const ci = idx.owner[a.trainIdx];
+          if (!groups.has(ci)) groups.set(ci, { s: [], d: [] });
+          const gr = groups.get(ci); gr.s.push(...idx.pts[a.trainIdx]); gr.d.push(...qpts[a.queryIdx]);
+        }
+      }
+      m.delete();
+    }
+    mv.delete();
+  }
+  const ranking = [];
+  const top = [...groups.entries()].sort((x, y) => y[1].s.length - x[1].s.length).slice(0, 6);
+  for (const [ci, gr] of top) {
+    let inl = 0;
+    if (gr.s.length >= 16) {
+      const sM = cv.matFromArray(gr.s.length / 2, 1, cv.CV_32FC2, gr.s), dM = cv.matFromArray(gr.d.length / 2, 1, cv.CV_32FC2, gr.d), mask = new cv.Mat();
+      const H = cv.findHomography(sM, dM, cv.RANSAC, 5, mask);
+      if (!H.empty() && plausibleArt(Array.from(H.data64F), w, h)) for (let i = 0; i < mask.rows; i++) inl += mask.data[i] ? 1 : 0;
+      H.delete(); sM.delete(); dM.delete(); mask.delete();
+    }
+    ranking.push({ passcode: idx.cards[ci].passcode, name: idx.cards[ci].name, score: inl });
+  }
+  if (!ranking.length) ranking.push({ passcode: null, name: "—", score: 0 });
+  [src, dst, M, cell, g, kp, des, none].forEach((m) => m.delete());
+  ranking.sort((a, b) => b.score - a.score);
+  // mesma carta pode ter várias artes: o 2º lugar é a melhor carta DIFERENTE
+  const best = ranking[0], second = ranking.find((r) => r.passcode !== (best && best.passcode)) || { name: "—", score: 0 };
+  return { best, second, ranking };
+}
+
+if (typeof module !== "undefined") module.exports = { loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
