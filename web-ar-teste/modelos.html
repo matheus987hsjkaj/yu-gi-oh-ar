@@ -130,7 +130,16 @@ const want = new URLSearchParams(location.search).get("m");
 load(MODELS.find((m) => m.id === want) || MODELS[0]);
 
 renderer.setAnimationLoop(() => { const d = clock.getDelta(); if (mixer) mixer.update(d); controls.update(); renderer.render(scene, camera); });
-window.__viewer = { play, load, MODELS, get actions() { return actions; } };
+window.__viewer = { play, load, MODELS, get actions() { return actions; },
+  // caixa REAL da malha animada (ossos aplicados), em cm, relativa ao ponto de apoio (centro da carta)
+  measure() {
+    const box = new THREE.Box3();
+    current.updateMatrixWorld(true);
+    current.traverse((o) => { if (o.isSkinnedMesh) { o.computeBoundingBox(); const b = o.boundingBox.clone().applyMatrix4(o.matrixWorld); box.union(b); } else if (o.isMesh) box.expandByObject(o); });
+    const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
+    const r = (v) => Math.round(v * 1000) / 10;
+    return { centroX_cm: r(c.x), centroZ_cm: r(c.z), largura_cm: r(s.x), comprimento_cm: r(s.z) };
+  } };
 </script>
 </body>
 </html>

@@ -86,7 +86,7 @@ export function setGrid(reg, frameW, frameH) {
   const pitchZ = Math.hypot(...sub(at(3, 1), at(3, 0)));
   const pxM = ZONE_W_M * pitchX / reg.sPx, pzM = ZONE_H_M * pitchZ / reg.lPx;
   const zones = {};
-  for (const [key, z] of Object.entries(reg.zones)) zones[key] = { x: (z.k - 3) * pxM, z: (z.rr - 0.5) * pzM };
+  for (const [key, z] of Object.entries(reg.zones)) zones[key] = { x: (z.k - 3) * pxM, z: (z.rr - 0.5) * pzM, k: z.k, rr: z.rr };
   // mundo (X, Z) em metros -> grade: k = X/pxM + 3 ; rr = Z/pzM + 0.5
   grid = { zones, pxM, pzM, A: [1 / pxM, 0, 3, 0, 1 / pzM, 0.5, 0, 0, 1] };
   const pose = updatePose(Hg);
@@ -118,6 +118,19 @@ export function updatePose(Hg) {
   camera.matrixWorld.copy(camera.matrix);
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
   camera.fov = (2 * Math.atan((H / 2) / f) * 180) / Math.PI; camera.aspect = W / H; camera.updateProjectionMatrix();
+  // A câmera "perfeita" (rotação ortonormal) não reproduz a homografia exatamente; o erro cresce para as
+  // laterais (medido: 3 px no centro, 15 px nas pontas). Correção: cada zona é recolocada no ponto da mesa
+  // que a câmera vê EXATAMENTE onde a homografia diz que a zona está — a base do monstro cai sobre a carta.
+  const ray = new THREE.Raycaster(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3();
+  for (const [key, z] of Object.entries(grid.zones)) {
+    const w = Hg[6] * z.k + Hg[7] * z.rr + Hg[8];
+    const px = (Hg[0] * z.k + Hg[1] * z.rr + Hg[2]) / w, py = (Hg[3] * z.k + Hg[4] * z.rr + Hg[5]) / w;
+    ray.setFromCamera(new THREE.Vector2((px / W) * 2 - 1, 1 - (py / H) * 2), camera);
+    if (ray.ray.intersectPlane(plane, hit)) {
+      z.x = hit.x; z.z = hit.z;
+      const sl = live[key]; if (sl) sl.root.position.set(hit.x, 0, hit.z);
+    }
+  }
   return { dist: norm(t) };
 }
 
@@ -208,6 +221,13 @@ export function action(name, key) {
 
 /** Campo de visão horizontal da lente em uso (graus). Vale a partir do próximo cadastro/atualização. */
 export function setHFOV(deg) { HFOV = deg; }
+
+/** Diagnóstico: onde (em pixels do quadro de processamento) o 3D desenha o centro de uma zona. */
+export function projectZone(key) {
+  if (!grid || !grid.zones[key]) return null;
+  const z = grid.zones[key], v = new THREE.Vector3(z.x, 0, z.z).project(camera);
+  return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H];
+}
 
 export function liveCount() { return Object.keys(live).length; }
 

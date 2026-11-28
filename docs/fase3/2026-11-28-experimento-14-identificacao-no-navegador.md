@@ -24,3 +24,11 @@ Navegador (cena sintética com artes oficiais): Surfacing Big Jaws (65 pts) em M
 - Carta virada para baixo → "?" (esperado). Réplicas com arte diferente da oficial não são reconhecidas (precisa do cadastro de cartas físicas, ADR 0018).
 - No celular o reconhecimento deve levar ~1–2 s (estimado a partir do PC).
 - Direitos: o índice guarda descritores derivados das artes oficiais (não as imagens); projeto pessoal.
+
+## Adendo — v0.9: monstro ao lado da carta (2026-11-28)
+Relato: o Big Jaws aparecia **à direita** da carta.
+Investigação (medida, não suposta):
+1. Modelos: centro da malha animada a ≤ 3 mm do ponto de apoio → não é o modelo.
+2. Lente estimada errada: simulação (lente real 60–85° × suposta 68°) → desvio lateral do topo de um monstro de 8 cm ≤ 6 px → não explica.
+3. **Câmera 3D × homografia**: o centro da zona projetado pelo 3D se afastava do centro real **3 px no meio e 10–15 px nas pontas** (a rotação ortonormal não reproduz exatamente a homografia) → monstros das zonas laterais deslocados para fora. **Causa encontrada.**
+Correção: após posicionar a câmera, cada zona é recolocada no ponto da mesa (interseção raio–plano) que a câmera vê exatamente onde a homografia diz → diferença medida **0,0 px** em todas as zonas. Regressões ok.
