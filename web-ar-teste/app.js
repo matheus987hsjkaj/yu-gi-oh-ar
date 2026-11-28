@@ -400,7 +400,7 @@ function identifyZone(k) {
     else AR3D.summonLabel(k, r.best.name, st, "sem modelo 3D ainda");
     setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");
   } else if (++id.tries < 4) {
-    id.timer = setTimeout(() => identifyZone(k), 500);       // tenta de novo (mão saindo, foco, etc.)
+    id.timer = setTimeout(() => identifyZone(k), 250);       // tenta de novo (mão saindo, foco, etc.)
   } else {
     const fb = $("model-pick").value;
     if (fb) AR3D.summon(k, fb, st); else AR3D.summonLabel(k, "?", st, "carta não reconhecida");
