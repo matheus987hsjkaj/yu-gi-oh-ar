@@ -39,6 +39,17 @@ function findCandidates(rgba, aminF = 0.0012, amaxF = 0.09) {
     }
     e.delete(); b.delete();
   }
+  // Molduras das zonas são coloridas (saturadas) sobre fundo cinza-escuro: a saturação as separa mesmo com reflexo.
+  if (globalThis.FC_SAT !== false) {
+    const hsv = new cv.Mat(), ch = new cv.MatVector(), sat = new cv.Mat();
+    const rgb = new cv.Mat(); cv.cvtColor(rgba, rgb, cv.COLOR_RGBA2RGB); cv.cvtColor(rgb, hsv, cv.COLOR_RGB2HSV); rgb.delete();
+    cv.split(hsv, ch); ch.get(1).copyTo(sat); hsv.delete(); ch.delete();
+    cv.GaussianBlur(sat, sat, new cv.Size(3, 3), 0);
+    for (const t of [70, 110]) { const m1 = new cv.Mat(); cv.threshold(sat, m1, t, 255, cv.THRESH_BINARY); views.push(m1); }
+    const e = new cv.Mat(); cv.Canny(sat, e, 40, 120);
+    for (const k of [3, 7]) { const c = new cv.Mat(), ker = cv.Mat.ones(k, k, cv.CV_8U); cv.morphologyEx(e, c, cv.MORPH_CLOSE, ker); ker.delete(); views.push(c); }
+    e.delete(); sat.delete();
+  }
   gray.delete(); eq.delete();
   const out = [];
   for (const v of views) {
@@ -613,4 +624,69 @@ function trackCard(rgba, Hg, gk, gr, tpl) {
   return { gk: k, gr: r, score: mm.maxVal };
 }
 
-if (typeof module !== "undefined") module.exports = { rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+// ---------------------------------------------------------------- encaixar a grade nas molduras do tapete
+// Parte de uma grade aproximada (campo virtual ajustado à mão, ou análise automática meio torta) e a encaixa nas
+// molduras das 14 casas: numa vista de cima as casas viram retângulos de tamanho conhecido. 1) busca global de
+// deslocamento/giro/escala que põe as bordas das 14 molduras sobre bordas fortes da imagem; 2) cada casa se ajusta
+// sozinha (±12 mm); 3) homografia nova pelos 14 centros. Repete 2×.
+const SNAP_PPM = 1.5;
+function edgeMap(rgba) {
+  const g = new cv.Mat(), gx = new cv.Mat(), gy = new cv.Mat(), mag = new cv.Mat();
+  cv.cvtColor(rgba, g, cv.COLOR_RGBA2GRAY); cv.GaussianBlur(g, g, new cv.Size(3, 3), 0);
+  cv.Sobel(g, gx, cv.CV_32F, 1, 0); cv.Sobel(g, gy, cv.CV_32F, 0, 1);
+  // separados: borda vertical da moldura só conta |gx|, horizontal só |gy| (redemoinhos e texto pesam menos)
+  const out = { w: gx.cols, h: gx.rows, dx: Float32Array.from(gx.data32F).map(Math.abs), dy: Float32Array.from(gy.data32F).map(Math.abs) };
+  [g, gx, gy, mag].forEach((m) => m.delete());
+  return out;
+}
+function zoneOutline(stepMm) {          // pontos (mm, em volta do centro da casa) da borda de uma moldura
+  const [w, h] = [ZONE_M[0] * 1000, ZONE_M[1] * 1000], pts = [];
+  for (let x = -w / 2; x <= w / 2; x += stepMm) pts.push([x, -h / 2, 1], [x, h / 2, 1]);      // 1: borda horizontal
+  for (let y = -h / 2; y <= h / 2; y += stepMm) pts.push([-w / 2, y, 0], [w / 2, y, 0]);
+  return pts;
+}
+function snapGrid(rgba, H0) {
+  let H = H0.slice();
+  const P = [FIELD_PITCH_M[0] * 1000, FIELD_PITCH_M[1] * 1000], ol = zoneOutline(4);
+  const cells = []; for (let rr = 0; rr < 2; rr++) for (let k = 0; k < 7; k++) cells.push([k, rr]);
+  let lastScore = 0;
+  for (let it = 0; it < 2; it++) {
+    const R = rectify(rgba, H, 3, 0.5, 4.2, 1.6, SNAP_PPM), E = edgeMap(R.img); R.img.delete();
+    // mm da vista de cima (origem no centro da grade k=3, rr=0.5) -> pixel
+    const ox = 4.2 * P[0] * SNAP_PPM, oy = 1.6 * P[1] * SNAP_PPM;
+    const sample = (x, y, hz) => { const u = Math.round(ox + x * SNAP_PPM), v = Math.round(oy + y * SNAP_PPM); return u >= 0 && v >= 0 && u < E.w && v < E.h ? (hz ? E.dy : E.dx)[v * E.w + u] : 0; };
+    const centers = cells.map(([k, rr]) => [(k - 3) * P[0], (rr - 0.5) * P[1]]);
+    const scoreAt = (tx, ty, a, s, list) => {
+      const c = Math.cos(a) * s, sn = Math.sin(a) * s; let sum = 0;
+      for (const [cx, cy] of list) { const X = c * cx - sn * cy + tx, Y = sn * cx + c * cy + ty; for (const [px, py, hz] of ol) sum += sample(X + c * px - sn * py, Y + sn * px + c * py, hz); }
+      return sum;
+    };
+    // 1) busca global, grossa e depois fina
+    let best = { tx: 0, ty: 0, a: 0, s: 1, v: -1 };
+    const span = it === 0 ? 1 : 0.4;
+    for (const [st, ang, sc] of [[6 * span, 0.035 * span, 0.04 * span], [2 * span, 0.012 * span, 0.015 * span]]) {
+      const b0 = { ...best };
+      for (let tx = b0.tx - 6 * st; tx <= b0.tx + 6 * st; tx += st) for (let ty = b0.ty - 6 * st; ty <= b0.ty + 6 * st; ty += st)
+        for (let a = b0.a - 3 * ang; a <= b0.a + 3 * ang + 1e-9; a += ang) for (let s = b0.s - 3 * sc; s <= b0.s + 3 * sc + 1e-9; s += sc) {
+          const v = scoreAt(tx, ty, a, s, centers); if (v > best.v) best = { tx, ty, a, s, v };
+        }
+    }
+    // 2) cada casa se ajusta sozinha
+    const c = Math.cos(best.a) * best.s, sn = Math.sin(best.a) * best.s;
+    const src = [], dst = [];
+    for (let i = 0; i < cells.length; i++) {
+      const [cx, cy] = centers[i]; let X = c * cx - sn * cy + best.tx, Y = sn * cx + c * cy + best.ty, bv = -1, bx = X, by = Y;
+      for (let dx = -12; dx <= 12; dx += 2) for (let dy = -12; dy <= 12; dy += 2) { const v = scoreAt(X + dx, Y + dy, best.a, best.s, [[0, 0]]); if (v > bv) { bv = v; bx = X + dx; by = Y + dy; } }
+      src.push(cells[i][0], cells[i][1]); dst.push(...applyH(mul3(H, [1 / P[0], 0, 3, 0, 1 / P[1], 0.5, 0, 0, 1]), bx, by));
+    }
+    const sM = cv.matFromArray(14, 1, cv.CV_32FC2, src), dM = cv.matFromArray(14, 1, cv.CV_32FC2, dst);
+    const Hn = cv.findHomography(sM, dM, cv.RANSAC, 0.15 * Math.hypot(dst[2] - dst[0], dst[3] - dst[1]));
+    sM.delete(); dM.delete();
+    if (!Hn.empty()) H = Array.from(Hn.data64F);
+    Hn.delete();
+    lastScore = best.v / (14 * ol.length);
+  }
+  return { H, score: lastScore };
+}
+
+if (typeof module !== "undefined") module.exports = { snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

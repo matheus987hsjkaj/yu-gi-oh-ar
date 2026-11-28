@@ -254,12 +254,21 @@ overlay.addEventListener("pointermove", (e) => {
   vf.off = [vfDrag.off[0] + (e.clientX - vfDrag.x) / pxPerM, vfDrag.off[1] + (e.clientY - vfDrag.y) / pxPerM];
 });
 overlay.addEventListener("pointerup", () => { vfDrag = null; });
+// Ao fixar: se houver tapete embaixo, a grade é ENCAIXADA nas molduras das 14 casas (snapGrid, corrige até ~meia
+// casa e alguns graus). Sem tapete (nota baixa: mesa lisa ~10–18, tapete 50–93) fica onde o jogador pôs.
+const SNAP_MIN = 35;
 $("vf-fix").addEventListener("click", () => {
   const m = grabFrame(); if (!m) return;
-  const r = registerFromH(vfH().H);
+  const H0 = vfH().H;
   vf = null; vfShow(false);
-  applyRegistration(m, r, 0);
-  m.delete();
+  setStatus("Encaixando o campo no tapete…", "warn");
+  setTimeout(() => {
+    let H = H0, snapped = false;
+    try { const sg = snapGrid(m, H0); console.log("encaixe: nota", sg.score.toFixed(1)); if (sg.score >= SNAP_MIN) { H = sg.H; snapped = true; } } catch (e) { console.error(e); }
+    applyRegistration(m, registerFromH(H), 0);
+    m.delete();
+    if (snapped) setStatus("Campo encaixado no tapete. Confira as casas verdes; se ficou uma coluna fora, ajuste o campo virtual e fixe de novo.", "ok");
+  }, 30);
 });
 
 function setMenu(open) { $("panel").hidden = !open; $("btn-menu").setAttribute("aria-expanded", String(open)); $("btn-menu").textContent = open ? "✕ Fechar menu" : "☰ Menu"; }

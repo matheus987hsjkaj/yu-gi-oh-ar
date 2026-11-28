@@ -53,7 +53,8 @@ AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
 - Testes da visão em Node: `require('lib/opencv-4.10.0.js')` + `require('mat.js')`.
 
 ## Estado atual (2026-11-28)
-- **`main` = v1.5** (no ar): inclinação do campo virtual pelo sensor (`deviceorientation`, `cameraTiltDeg` = asen(cos β·cos γ), vale em retrato e paisagem; mexer no controle à mão desliga o sensor). Testado no navegador do PC com câmera falsa (canvas) e eventos simulados: 46° esperado = 46°; fixar campo e leitura das 14 zonas na mesa lisa sem "Perdi o tapete". Não testado no celular. Giro da câmera em torno do próprio eixo (roll) não é usado.
+- **`main` = v1.6** (no ar): "Fixar campo" ENCAIXA a grade nas molduras do tapete (`snapGrid` em `mat.js`: vista de cima, busca deslocamento/giro/escala pelas bordas orientadas das 14 molduras, depois cada casa ±12 mm e homografia nova; ~1,3 s no PC). Só aceita com nota ≥ 35 (tapete 50–93; mesa lisa 10–18). Corrige até ~meia casa: a coluna certa depende do posicionamento à mão. Testado em Node nas 3 fotos e no navegador com a foto 3 como câmera. Foto 3 (perto, reflexo): "Analisar tapete" FALHA (retângulos não aparecem; saturação adicionada em `findCandidates` não resolveu); ORB contra tapete aprendido também falhou (8 pontos). Teste de "coluna deslocada" no encaixe não discrimina (<9%), removido.
+- v1.5: inclinação do campo virtual pelo sensor (`deviceorientation`, `cameraTiltDeg` = asen(cos β·cos γ), vale em retrato e paisagem; mexer no controle à mão desliga o sensor). Testado no navegador do PC com câmera falsa (canvas) e eventos simulados: 46° esperado = 46°; fixar campo e leitura das 14 zonas na mesa lisa sem "Perdi o tapete". Não testado no celular. Giro da câmera em torno do próprio eixo (roll) não é usado.
 - v1.4: campo fixo/suporte. Teste sintético em Node: na mesa lisa o rastreador ORB falhava em 50 de 50 quadros → a página parava de ler zonas ("Perdi o tapete"). Agora `proposeTracking` mantém a grade (`lastHtrack`) se o rastreio falha, ou se é fraco (< 40 pontos) e mexeria < 4 px; as cartas seguem corrigindo via `gOff`. Com tapete e câmera parada o tremor já era 0,2 px. Não testado na página/celular.
 - v1.3: identificação ~590 → ~80 ms (Node). A busca das artes deixou de ser BFMatcher (540 ms) e virou LSH em JS (`buildLSH`/`lshMatch` em `mat.js`: 16 pedaços de 16 bits + 1 bit trocado; acha 96% dos mesmos pares; Big Jaws 39 pontos, casas vazias 0). Nova tentativa de identificar a cada 250 ms (era 500).
 - v1.2 testada em Node com 2 fotos reais do usuário (tapete HERO, Big Jaws na M3):
@@ -80,7 +81,7 @@ AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
     - `proposeTracking` segue as cartas e corrige a deriva da grade com `gOff` (passo limitado a 0,25 casa, ganho 0,7, só com score ≥ 0,6).
   - `ar3d.js`: `setAnchor(k,[gk,gr])`, para o monstro ficar no centro real da carta.
 - **Próximo passo:**
-  1. Usuário testar a v1.5 no celular. Ele reclamou (v1.2): reconhecer demora (v1.3 ataca isso); campo demora a sincronizar; "Fixar campo" ruim. Quer suporte MAIS PERTO da mesa (talvez não caibam as 14 casas na imagem → "Analisar tapete" precisa delas).
+  1. Usuário testar a v1.6 no celular (campo virtual → ajustar mais ou menos → Fixar campo). Ele reclamou (v1.2): reconhecer demora (v1.3 ataca isso); campo demora a sincronizar; "Fixar campo" ruim. Quer suporte MAIS PERTO da mesa (talvez não caibam as 14 casas na imagem → "Analisar tapete" precisa delas).
   2. Pedir ao usuário fotos pelo botão "Salvar foto p/ diagnóstico" (quadro cru da câmera, sem sobreposição) ou um vídeo curto, para testar com dados reais.
 - **Depois:**
   - ler as Zonas de Monstro Extra;
