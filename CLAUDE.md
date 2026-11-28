@@ -1,0 +1,85 @@
+# Yu-Gi-Oh! AR — contexto para o Claude (lido automaticamente em toda conversa nova)
+
+## Regras de trabalho (do usuário)
+- Responder em **português**, curto e direto. O usuário escreve informal e abreviado.
+- **Economizar tokens ao máximo**:
+  - não reler arquivos inteiros; usar `grep -n` e `sed -n 'X,Yp'`;
+  - não repetir o contexto nem fazer resumos longos;
+  - testar com scripts pequenos.
+- **Quando a conversa ficar longa:**
+  - atualize a seção "Estado atual" deste arquivo e faça commit e push;
+  - avise o usuário: **"abra uma conversa nova"**. O Claude não troca de conversa sozinho.
+- Nunca inventar resultado de teste. Ferramentas gratuitas (orçamento zero).
+- Não expor chaves de API.
+- Não usar modelos extraídos de jogos oficiais.
+- E-mail e fotos pessoais fora do repositório.
+- Commit e push só com o projeto testado. Trabalho não testado vai num branch `wip-*`, nunca no `main`.
+
+## O projeto
+AR de Yu-Gi-Oh! com cartas físicas na mesa e monstros 3D em cima delas.
+- Hoje: página web, **sem regras de jogo**. O estado vem da câmera, os pontos de vida da calculadora; comandos de voz depois.
+- Final planejado: Unity 6 e Meta Quest 3.
+- Celular do usuário: **Poco X6 Pro**. Sem ARCore, só a "camera 0" no navegador (Brave).
+- PC do usuário: Xeon, RX 5700, 32 GB, sem CUDA.
+- Repositório: github.com/matheus987hsjkaj/yu-gi-oh-ar (o `main` é publicado no Pages).
+- Site: https://matheus987hsjkaj.github.io/yu-gi-oh-ar/web-ar-teste/
+- Calculadora de pontos de vida: `apps/calculadora-pv/` (também é artifact no claude.ai).
+
+## Arquivos principais (`web-ar-teste/`)
+- `mat.js`: visão computacional com OpenCV.js 4.10. Scripts globais, sem módulo ES. Contém:
+  - `findCandidates`: retângulos de carta;
+  - `registerNearHalf`: "Analisar tapete";
+  - `registerFromH`: campo virtual;
+  - rastreamento ORB com quadros-chave (`trackFrame`/`acceptKey`);
+  - `readZone`: leitura da zona por patch comparado com a zona vazia;
+  - `identifyCard`: índice ORB das artes, RANSAC, aceita com ≥ 12 pontos e 2º ≤ 1º/2.
+- `app.js`:
+  - câmera, menu, modo campo virtual (`vf`, `vfH`);
+  - `processFrame`: rastreia → lê as zonas → confirma por quadros parados → `onZoneChange`;
+  - `identifyZone`.
+- `ar3d.js`: three.js 0.160.
+  - `setGrid` / `updatePose(Hg)`: câmera a partir da homografia, FOV fixo de 68°, zonas reancoradas por raio-plano;
+  - `summon` / `summonLabel`.
+- `modelos-config.js`: escala e código de cada modelo (big_jaws ×0.55, nash_knight ×1.8, buzzsaw ×0.7, abyss ×1.0).
+- `cartas-indice.json`: artes das 46 cartas do deck Shark. Gerado por `tools/card-data/build_art_index.js`.
+- Os modelos `.glb` ficam fora do git (`content/modelos-teste/`, no `.gitignore`). O usuário carrega pelo celular.
+- Relatórios de experimentos em `docs/fase3/`. Decisões (ADR 0001–0021) em `docs/decisoes/`.
+
+## Como testar (no contêiner da nuvem)
+- Servidor: `python3 -m http.server 8766`, rodando na raiz do repositório.
+- Playwright Chromium com câmera falsa: `--use-file-for-fake-video-capture=x.mjpeg`.
+  - O vídeo precisa ser yuvj420p e roda a 30 fps.
+  - Os scripts de teste estavam no scratchpad da conversa antiga (`pw_vf.js` e outros) e podem ter sumido. Recriar curtos.
+- Testes da visão em Node: `require('lib/opencv-4.10.0.js')` + `require('mat.js')`.
+
+## Estado atual (2026-11-28)
+- **`main` = v1.0** (no ar):
+  - menu → "Campo virtual (sem tapete)": arrastar para mover, controles Distância/Girar/Inclinação, botão "Fixar campo";
+  - botão principal "Analisar tapete".
+- **Teste do usuário na v1.0** (prints do celular): ruim.
+  1. Campo virtual na mesa lisa e escura: a grade escorrega, porque há pouca textura para o ORB.
+  2. O tapete analisado também fica desalinhado e escorrega.
+  3. Big Jaws não foi reconhecido. Outras cartas viraram "Number 32" / "C101" (nomes errados).
+- **Diagnóstico** (testado nos prints):
+  - Com o recorte certo em volta da carta, a identificação funciona: Abyss Shark 18 pontos; Big Jaws 8 pontos, com a sobreposição verde por cima.
+  - A falha vem do recorte pela *casa* deslocada.
+  - Com o celular baixo, a carta aparece quase quadrada, então o filtro de proporção 59:86 na imagem falha.
+  - Busca da arte no quadro inteiro: só ruído. Não usar.
+- **Branch `wip-carta-ancora` (NÃO TESTADO; só passou em `node --check`):** a carta vira âncora.
+  - `mat.js`: `rectify` (vista de cima em mm pela homografia), `findCardNear`, `cardQuad`, `cardTemplate`, `trackCard` (matchTemplate na vista de cima).
+  - `app.js`:
+    - `identifyZone` acha a carta perto da zona, recorta a CARTA e identifica;
+    - guarda o modelo da carta em `cards[k]`;
+    - `proposeTracking` segue as cartas e corrige a deriva da grade com `gOff` (passo limitado a 0,25 casa, ganho 0,7, só com score ≥ 0,6).
+  - `ar3d.js`: `setAnchor(k,[gk,gr])`, para o monstro ficar no centro real da carta.
+- **Próximo passo:**
+  1. Testar o branch com o vídeo sintético. Se faltar, gerar com um script Python simples de cena, com cartas.
+  2. Corrigir, mesclar no `main` como v1.1 e publicar.
+  3. Pedir ao usuário fotos pelo botão "Salvar foto p/ diagnóstico" (quadro cru da câmera, sem sobreposição) ou um vídeo curto, para testar com dados reais.
+- **Depois:**
+  - ler as Zonas de Monstro Extra;
+  - pontos de vida dentro da página de AR;
+  - ataque com alvo;
+  - efeitos de magias e armadilhas;
+  - sincronizar dois celulares (cada um cuida da sua metade);
+  - mais modelos 3D (o usuário faz).
