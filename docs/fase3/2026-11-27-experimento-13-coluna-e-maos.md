@@ -23,3 +23,8 @@ Cena nova (`scene2.py`): carta em M5 **fora do centro**, 2ª carta em M1 fora do
 
 ## Ainda não lido
 - **Zonas de Monstro Extra (EMZ)**: o sistema lê só as 14 zonas da sua metade; EMZ ficam para a próxima etapa.
+
+## Adendo — v0.7: conferência da posição do tapete (2026-11-28)
+Observado no celular (v0.6): ao mexer o celular, a grade **pulou uma fileira** (monstros sobre as EMZ) e todas as zonas foram "invocadas".
+Correção: a posição proposta pelo rastreador só é aceita se **no máximo 6 zonas** parecerem diferentes do estado conhecido; senão é descartada (e o quadro-chave candidato também). Quadros-chave só são guardados depois de conferidos.
+Teste (3 fotos reais): grade certa → 0/14 zonas "mudadas"; deslocada 1 fileira → 14/14; 1 coluna → 12–13/14; meia fileira → 14/14. Separação total. Regressões (2 cartas + troca; câmera balançando) ok.

@@ -180,11 +180,17 @@ const lastPatch = {};
 let lastInfo = {};         // mais que isso mudando de uma vez = foi a câmera, não as cartas
 let smoothPts = null;
 
-function updateTracking(m) {
+// Posição do tapete PROPOSTA pelo rastreador (ainda não aceita).
+function proposeTracking(m) {
   const r = trackFrame(tracker, m);
-  if (!r) { lost++; return false; }
-  lost = 0;
-  // suavização: segue os 4 cantos da sua metade; movimentos grandes seguem mais rápido
+  if (!r) return null;
+  const zones = {};
+  for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(r.H, p)) };
+  return { r, zones };
+}
+
+// Aceita a posição: suaviza para desenhar e atualiza a câmera 3D.
+function acceptTracking(r) {
   const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
   const now = ref.map((p) => apH(r.H, p));
   if (!smoothPts) smoothPts = now;
@@ -193,45 +199,54 @@ function updateTracking(m) {
   smoothPts = smoothPts.map((p, i) => [p[0] + a * (now[i][0] - p[0]), p[1] + a * (now[i][1] - p[1])]);
   const s = cv.matFromArray(4, 1, cv.CV_32FC2, ref.flat()), d = cv.matFromArray(4, 1, cv.CV_32FC2, smoothPts.flat());
   const M = cv.getPerspectiveTransform(s, d); Hcur = Array.from(M.data64F); s.delete(); d.delete(); M.delete();
-  curZones = {};                 // para DESENHAR (suavizado: monstros estáveis na tela)
-  readZones = {};                // para LER as zonas (posição exata deste quadro, sem atraso)
-  for (const [k, z] of Object.entries(reg.zones)) {
-    curZones[k] = { ...z, quad: z.quad.map((p) => apH(Hcur, p)), center: apH(Hcur, z.center) };
-    readZones[k] = { quad: z.quad.map((p) => apH(r.H, p)) };
-  }
+  curZones = {};
+  for (const [k, z] of Object.entries(reg.zones)) curZones[k] = { ...z, quad: z.quad.map((p) => apH(Hcur, p)), center: apH(Hcur, z.center) };
   if (window.AR3D) AR3D.updatePose(mul3(Hcur, reg.H));
-  return true;
 }
 
+let rejected = 0;                   // leituras seguidas com posição do tapete recusada
 function processFrame() {
   const m = grabFrame(); if (!m) return;
-  const ok = updateTracking(m);
-  if (!ok) {
+  const prop = proposeTracking(m);
+  if (!prop) {
+    lost++;
     if (lost >= 3) setStatus("Perdi o tapete de vista — aponte a câmera de volta para a sua metade.", "warn");
     m.delete(); return;                       // sem tapete: não muda nenhuma zona
   }
-  const obs = {}, still = {}, info = {};
-  for (const [k, z] of Object.entries(readZones)) {
+  lost = 0;
+  const obs = {}, still = {}, patches = {};
+  for (const [k, z] of Object.entries(prop.zones)) {
     const patch = zonePatch(m, z.quad);
     const o = readZone(patch, empty[k]);
-    const mot = patchMotion(patch, lastPatch[k]); lastPatch[k] = patch;
     obs[k] = o.occupied ? o.position : null;
-    still[k] = mot < STILL_MAX;                 // mão em movimento: não está parado
-    info[k] = { frac: o.frac, mot };
+    patches[k] = patch;
   }
-  m.delete();
-  lastInfo = info;
+  // Conferência: se de repente muitas zonas "mudaram", a posição proposta está errada
+  // (o tapete tem fileiras e colunas parecidas e o rastreador pode encaixar deslocado).
   const changing = Object.keys(obs).filter((k) => obs[k] !== track[k].state).length;
-  if (changing > MAX_SIMULTANEOUS) return;   // mudança geral (luz, câmera esbarrada): ignora este quadro
+  if (changing > MAX_SIMULTANEOUS) {
+    acceptKey(tracker, prop.r, false);
+    rejected++;
+    if (rejected >= 12) setStatus("Não estou conseguindo reencontrar a sua metade. Volte o celular para a posição do cadastro ou toque em Recadastrar.", "warn");
+    m.delete(); return;
+  }
+  rejected = 0;
+  acceptKey(tracker, prop.r, true);
+  acceptTracking(prop.r);
+  readZones = prop.zones;
+  lastFrameForId = m;                         // usado pela identificação de cartas (liberado por ela)
   for (const [k, key] of Object.entries(obs)) {
+    const mot = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k];
     const t = track[k];
     if (key === t.state) { t.pend = null; t.n = 0; continue; }
-    if (!still[k]) { t.pend = null; t.n = 0; continue; }   // algo se mexendo na zona: espera parar
+    if (mot >= STILL_MAX) { t.pend = null; t.n = 0; continue; }   // algo se mexendo na zona: espera parar
     if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
     const need = k.startsWith("MONSTER") ? N_CONFIRM_MONSTER : N_CONFIRM;
     if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
   }
+  if (lastFrameForId === m) { lastFrameForId = null; m.delete(); }
 }
+let lastFrameForId = null;
 
 // ---------- monstros 3D ----------
 function onZoneChange(k, old, now) {

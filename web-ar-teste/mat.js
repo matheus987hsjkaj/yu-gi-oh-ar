@@ -368,13 +368,18 @@ function trackFrame(tr, rgba) {
   };
   tryKey(tr.ref);
   if (!best || best.inliers < 80) for (let i = tr.keys.length - 1; i >= 0 && (!best || best.inliers < 80); i--) tryKey(tr.keys[i]);
-  if (best && best.inliers < 80 && best.inliers >= 40) {
-    // ângulo novo, mas ainda confiável: memoriza este quadro como chave
-    tr.keys.push({ des: cur.des, pts: cur.pts, H: best.H });
-    if (tr.keys.length > MAX_KEYS) tr.keys.shift().des.delete();
-  } else cur.des.delete();
-  return best ? { H: best.H, inliers: best.inliers, keys: tr.keys.length } : null;
+  // Quadro-chave candidato: só vira chave depois que o app CONFERIR que a posição está certa (acceptKey).
+  const wantKey = best && best.inliers < 80 && best.inliers >= 40;
+  if (!best) { cur.des.delete(); return null; }
+  return { H: best.H, inliers: best.inliers, keys: tr.keys.length, pending: wantKey ? cur : (cur.des.delete(), null) };
+}
+/** Confirma (ok=true) ou descarta o quadro-chave candidato de uma leitura. */
+function acceptKey(tr, res, ok) {
+  if (!res || !res.pending) return;
+  if (ok) { tr.keys.push({ des: res.pending.des, pts: res.pending.pts, H: res.H }); if (tr.keys.length > MAX_KEYS) tr.keys.shift().des.delete(); }
+  else res.pending.des.delete();
+  res.pending = null;
 }
 function freeTracker(tr) { tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
 
-if (typeof module !== "undefined") module.exports = { patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+if (typeof module !== "undefined") module.exports = { acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
