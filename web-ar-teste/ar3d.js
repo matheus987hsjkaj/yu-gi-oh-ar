@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.7";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -152,7 +152,7 @@ export async function summon(key, modelId, position) {
   live[key] = slot;
   const z = grid.zones[key];
   slot.root.position.set(z.x, 0, z.z);
-  slot.root.rotation.y = Math.PI + (position === "DEF" ? Math.PI / 2 : 0);   // olha para o oponente (−Z); DEF de lado
+  slot.root.rotation.y = Math.PI;                                            // olha para o oponente (−Z)
   const halo = ring(position === "DEF" ? 0x5aa0ff : 0x36c2ff); slot.root.add(halo); slot.halo = halo;
   scene.add(slot.root);
   let gltf;
@@ -166,19 +166,31 @@ export async function summon(key, modelId, position) {
   for (const c of gltf.animations) slot.actions[c.name] = slot.mixer.clipAction(c);
   slot.mixer.addEventListener("finished", (e) => {
     const n = e.action.getClip().name;
-    if (n === "Destroy") { scene.remove(slot.root); if (live[key] === slot) delete live[key]; }
-    else play(slot, "Idle");
+    if (n === "Destroy") { scene.remove(slot.root); if (live[key] === slot) delete live[key]; return; }
+    if (slot.dying) return;
+    if (slot.position === "DEF" && n !== "Defense" && slot.actions.Defense) play(slot, "Defense");   // Summon/Attack/Damage em defesa: volta à guarda
+    else rest(slot);
   });
-  play(slot, slot.actions.Summon ? "Summon" : "Idle");
+  faceFor(slot);
+  play(slot, slot.actions.Summon ? "Summon" : slot.position === "DEF" && slot.actions.Defense ? "Defense" : restName(slot));
   lastSummoned = key;
 }
 
-function play(slot, name) {
-  const a = slot.actions && slot.actions[name]; if (!a) return;
-  if (slot.active && slot.active !== a) slot.active.fadeOut(0.12);
+// Defesa (padrão dos modelos): Defense uma vez (entra na guarda e para nela) -> Defense_Idle em loop.
+// Sair da defesa: crossfade para Idle. Modelo sem Defense: gira 90° (de lado), como antes.
+const LOOPS = new Set(["Idle", "Defense_Idle"]);
+function hasDefense(slot) { return !!(slot.actions && slot.actions.Defense); }
+function restName(slot) { return slot.position === "DEF" && slot.actions.Defense_Idle ? "Defense_Idle" : "Idle"; }
+function rest(slot, fade) { play(slot, restName(slot), fade); }
+function faceFor(slot) { slot.root.rotation.y = Math.PI + (slot.position === "DEF" && !hasDefense(slot) ? Math.PI / 2 : 0); }
+
+function play(slot, name, fade = 0.12) {
+  const a = slot.actions && slot.actions[name]; if (!a) return false;
+  if (slot.active && slot.active !== a) slot.active.fadeOut(fade);
   a.reset();
-  if (name === "Idle") a.setLoop(THREE.LoopRepeat); else { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
-  a.fadeIn(0.12).play(); slot.active = a;
+  if (LOOPS.has(name)) a.setLoop(THREE.LoopRepeat); else { a.setLoop(THREE.LoopOnce, 1); a.clampWhenFinished = true; }
+  a.fadeIn(fade).play(); slot.active = a;
+  return true;
 }
 
 /** Painel holográfico com texto (carta sem modelo 3D, ou não reconhecida). */
@@ -211,10 +223,16 @@ export function remove(key, instant) {
 }
 
 export function setPosition(key, position) {
-  const slot = live[key]; if (!slot) return;
+  const slot = live[key]; if (!slot || slot.position === position) return;
   slot.position = position;
-  slot.root.rotation.y = Math.PI + (position === "DEF" ? Math.PI / 2 : 0);
   slot.halo.material.color.set(position === "DEF" ? 0x5aa0ff : 0x36c2ff);
+  if (slot.label) return;
+  faceFor(slot);
+  if (!slot.actions || slot.dying) return;                  // ainda carregando: o summon já lê slot.position
+  const cur = slot.active && slot.active.getClip().name;
+  if (cur === "Summon" || cur === "Attack" || cur === "Damage") return;   // termina a ação; o "finished" leva à pose certa
+  if (position === "DEF") { if (!play(slot, "Defense")) rest(slot); }
+  else rest(slot, 0.35);                                     // saindo da guarda: crossfade para Idle
 }
 
 export function action(name, key) {
@@ -232,6 +250,9 @@ export function projectZone(key) {
   const z = grid.zones[key], v = new THREE.Vector3(z.x, 0, z.z).project(camera);
   return [(v.x + 1) / 2 * W, (1 - v.y) / 2 * H];
 }
+
+/** Diagnóstico: nome da animação tocando no monstro da zona (ou null). */
+export function activeClip(key) { const s = live[key]; return s && s.active ? s.active.getClip().name : null; }
 
 export function liveCount() { return Object.keys(live).length; }
 

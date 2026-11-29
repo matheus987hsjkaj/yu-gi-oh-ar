@@ -97,6 +97,7 @@ $("btn-start").addEventListener("click", async () => {
   try {
     await openCamera(store.get("camera") || null);
     try { if ("wakeLock" in navigator) await navigator.wakeLock.request("screen"); } catch (e) {}
+    startTiltSensor();                                       // a inclinação ajuda o "Analisar tapete" com o celular baixo
     setStatus(cvReady ? "Pronto. Com a sua metade vazia, toque em Cadastrar." : "Câmera ok. Aguardando a visão computacional…", cvReady ? "ok" : "warn");
     updateButtons();
     if (!loopStarted) { loopStarted = true; requestAnimationFrame(loop); }
@@ -143,7 +144,7 @@ function grabFrame() {
 function applyRegistration(m, r, dt) {
   for (const k in lastPatch) delete lastPatch[k];
   reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
-  for (const k of Object.keys(cards)) dropCard(k); gOff = [0, 0]; lastHg = null; lastHtrack = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  for (const k of Object.keys(cards)) dropCard(k); gOff = [0, 0]; lastHg = null; lastHtrack = [1, 0, 0, 0, 1, 0, 0, 0, 1]; deformRun = null;
   for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
   if (tracker) freeTracker(tracker);
   tracker = makeTracker(m);
@@ -164,7 +165,9 @@ $("btn-reg").addEventListener("click", () => {
   setTimeout(() => {
     const t0 = performance.now();
     let r;
-    try { r = registerNearHalf(m); } catch (e) { r = { ok: false, error: "erro interno: " + e.message }; }
+    // celular baixo/perto: o cadastro endireita a imagem pela inclinação (sensor, se houver, e alguns ângulos padrão)
+    try { r = registerAuto(m, applyFov(), tiltSensorOn ? sensorTilt : 0); } catch (e) { r = { ok: false, error: "erro interno: " + e.message }; }
+    if (r.ok) console.log("cadastro: inclinação usada", r.tilt, "sensor", tiltSensorOn ? Math.round(sensorTilt) : "—");
     const dt = Math.round(performance.now() - t0);
     if (r.ok) applyRegistration(m, r, dt);
     else setStatus(`Não deu (${r.error}). Tente de novo, ou use Menu → "Campo virtual".`, "bad");
@@ -229,13 +232,16 @@ function cameraTiltDeg(beta, gamma) {
   return (Math.asin(Math.max(-1, Math.min(1, Math.cos(b) * Math.cos(g)))) * 180) / Math.PI;
 }
 let tiltSensorOn = false, tiltListening = false;   // tiltSensorOn: já chegou leitura do sensor
+let sensorTilt = 0;                                 // inclinação da câmera pelo sensor (graus abaixo do horizonte), suavizada
 function startTiltSensor() {
   if (tiltListening || typeof DeviceOrientationEvent === "undefined") return;
   tiltListening = true;
   window.addEventListener("deviceorientation", (e) => {
-    if (!vf || !vf.autoTilt || e.beta == null || e.gamma == null) return;
-    tiltSensorOn = true;
+    if (e.beta == null || e.gamma == null) return;
     const el = Math.max(25, Math.min(85, cameraTiltDeg(e.beta, e.gamma)));
+    sensorTilt = tiltSensorOn ? sensorTilt + 0.3 * (el - sensorTilt) : el;
+    tiltSensorOn = true;
+    if (!vf || !vf.autoTilt) return;
     vf.tilt += 0.3 * (el - vf.tilt);                         // suaviza o tremor do sensor
     $("vf-tilt").value = Math.round(vf.tilt); vfLabel();
   });
@@ -302,13 +308,39 @@ function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg
 // continuam corrigindo a grade (gOff). Leitura fraca (< 40 pontos) que mexeria a grade só um pouco também é ignorada.
 let lastHtrack = null;
 const WEAK_INLIERS = 40, HOLD_PX = 4;
+function refCorners() { return [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]]; }
 function cornerMove(Ha, Hb) {
-  const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
-  return Math.max(...ref.map((p) => { const a = apH(Ha, p), b = apH(Hb, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
+  return Math.max(...refCorners().map((p) => { const a = apH(Ha, p), b = apH(Hb, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
 }
+// Guarda de deformação: se o contorno do campo mudar mais de 15% em área ou proporção de uma leitura para a outra,
+// o rastreio errou (o celular não deforma o tapete tão rápido) e a grade fica onde estava. Se a mesma posição nova
+// se repetir por 5 leituras seguidas, foi o celular que mudou de lugar de verdade: aí ela é aceita.
+const DEFORM_MAX = 0.15, DEFORM_CONFIRM = 5;
+let deformRun = null;
+function deformOk(Hnew) {
+  const qn = refCorners().map((p) => apH(Hnew, p)), qo = refCorners().map((p) => apH(lastHtrack, p));
+  if (quadDeform(qn, qo) <= DEFORM_MAX) { deformRun = null; return true; }
+  deformRun = deformRun && quadDeform(qn, deformRun.q) <= DEFORM_MAX ? { q: qn, n: deformRun.n + 1 } : { q: qn, n: 1 };
+  if (deformRun.n >= DEFORM_CONFIRM) { deformRun = null; return true; }
+  return false;
+}
+// Câmera parada (suporte): não roda o rastreador; a grade fica exatamente onde foi fixada.
+let fixedCam = store.get("camParada") === "1";
+function showFixedCam() { $("btn-fixcam").textContent = "Câmera parada: " + (fixedCam ? "ligada" : "desligada"); }
+showFixedCam();
+$("btn-fixcam").addEventListener("click", () => {
+  fixedCam = !fixedCam; store.set("camParada", fixedCam ? "1" : "0"); deformRun = null; showFixedCam();
+  setStatus(fixedCam ? "Câmera parada: a grade não se mexe mais. Desligue se for mover o celular." : "Câmera parada desligada: a grade volta a seguir o tapete.", "ok");
+});
 function proposeTracking(m) {
+  if (fixedCam) {
+    const Ht = lastHtrack || [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const r = { H: corrected(Ht), Htrack: Ht, inliers: 0, held: true, pending: null };
+    return { r, zones: zonesFor(r.H) };
+  }
   let r = trackFrame(tracker, m);
   if (r && lastHtrack && r.inliers < WEAK_INLIERS && cornerMove(r.H, lastHtrack) < HOLD_PX) { acceptKey(tracker, r, false); r = null; }
+  if (r && lastHtrack && !deformOk(r.H)) { acceptKey(tracker, r, false); r = null; }
   if (!r) { if (!lastHtrack) return null; r = { H: lastHtrack, inliers: 0, held: true, pending: null }; }
   r.Htrack = r.H;
   // As cartas já reconhecidas são marcos fixos na mesa: onde elas aparecem mostra quanto o rastreamento escorregou.
@@ -382,7 +414,7 @@ function processFrame() {
     if (key === t.state) { t.pend = null; t.n = 0; continue; }
     if (mot >= STILL_MAX) { t.pend = null; t.n = 0; continue; }   // algo se mexendo na zona: espera parar
     if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
-    const need = k.startsWith("MONSTER") ? N_CONFIRM_MONSTER : N_CONFIRM;
+    const need = summonZone(k) ? N_CONFIRM_MONSTER : N_CONFIRM;
     if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
   }
   if (lastFrameForId === m) { lastFrameForId = null; m.delete(); }
@@ -435,30 +467,44 @@ function identifyZone(k) {
   if (lo) lo.delete();
   const ok = r && r.best && r.best.score >= ID_MIN && r.second.score <= r.best.score / 2;
   const id = idState[k] || (idState[k] = { tries: 0 });
+  const pos = PENDULUM.has(k) ? "ATK" : found ? (found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada que a casa
   if (ok) {
     track[k].card = r.best;
     const model = modelForPasscode(r.best.passcode);
-    if (model) AR3D.summon(k, model, st);
-    else AR3D.summonLabel(k, r.best.name, st, "sem modelo 3D ainda");
+    if (model) AR3D.summon(k, model, pos);
+    else AR3D.summonLabel(k, r.best.name, pos, "sem modelo 3D ainda");
     setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");
   } else if (++id.tries < 4) {
     id.timer = setTimeout(() => identifyZone(k), 250);       // tenta de novo (mão saindo, foco, etc.)
   } else {
     const fb = $("model-pick").value;
-    if (fb) AR3D.summon(k, fb, st); else AR3D.summonLabel(k, "?", st, "carta não reconhecida");
+    if (fb) AR3D.summon(k, fb, pos); else AR3D.summonLabel(k, "?", pos, "carta não reconhecida");
     setStatus("Não reconheci a carta" + (r && r.best ? ` (melhor palpite: ${r.best.name}, ${r.best.score} pontos)` : "") + ".", "warn");
   }
 }
+// Ataque/defesa pela própria carta (deitada = DEF), ou null se ela não foi achada perto da zona.
+function cardPosition(k) {
+  if (!lastHg || !reg) return null;
+  const z = reg.zones[k], lo = grabFrame();
+  let f = null;
+  try { f = findCardNear(lo, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
+  lo.delete();
+  if (!f || Math.hypot((f.gk - z.k) * 72, (f.gr - z.rr) * 102) > 55) return null;
+  return f.def ? "DEF" : "ATK";
+}
+// Zonas onde aparecem monstros: as 5 de Monstro e as 2 do Pêndulo (pontas da fileira de magias).
+const PENDULUM = new Set(["ST_1", "ST_5"]);
+function summonZone(k) { return k.startsWith("MONSTER") || PENDULUM.has(k); }
 function dropCard(k) { const c = cards[k]; if (!c) return; c.tpl.delete(); delete cards[k]; if (window.AR3D) AR3D.setAnchor(k, null); }
 function onZoneChange(k, old, now) {
-  if (!window.AR3D || !k.startsWith("MONSTER")) return;
+  if (!window.AR3D || !summonZone(k)) return;
   if (!old && now) {
     if (idState[k]) clearTimeout(idState[k].timer);
     idState[k] = { tries: 0 };
     if (cardIndex) setTimeout(() => identifyZone(k), 0);
     else { const fb = $("model-pick").value; if (fb) AR3D.summon(k, fb, now); else AR3D.summonLabel(k, "?", now, "índice de cartas não carregado"); }
   } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; dropCard(k); AR3D.remove(k); }
-  else if (old && now) AR3D.setPosition(k, now);
+  else if (old && now && !PENDULUM.has(k)) AR3D.setPosition(k, cardPosition(k) || now);
   for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;
 }
 $("btn-attack").addEventListener("click", () => window.AR3D && AR3D.action("Attack"));
@@ -537,7 +583,7 @@ function loop(t) {
   if (t - lastProc > 110) {                 // ~9 leituras por segundo
     const t0 = performance.now(); processFrame(); const dt = performance.now() - t0;
     fps = 0.8 * fps + 0.2 * (1000 / Math.max(110, t - lastProc)); lastProc = t;
-    if (lost < 3 && (!processFrame.lastMsg || t - processFrame.lastMsg > 1000)) { processFrame.lastMsg = t; setStatus(`Cadastrado · leitura ${dt.toFixed(0)} ms/quadro · ${fps.toFixed(1)} leituras/s`, "ok"); }
+    if (lost < 3 && (!processFrame.lastMsg || t - processFrame.lastMsg > 1000)) { processFrame.lastMsg = t; setStatus(`Cadastrado · leitura ${dt.toFixed(0)} ms/quadro · ${fps.toFixed(1)} leituras/s${fixedCam ? " · câmera parada" : ""}`, "ok"); }
   }
   const vm = viewMap();
   for (const [k, z] of Object.entries(curZones)) {
@@ -550,7 +596,7 @@ function loop(t) {
   for (const [k, z] of Object.entries(curZones)) {
     const st = track[k].state; if (!st) continue;
     z.since = track[k].since;
-    if (k.startsWith("MONSTER")) { if (!window.AR3D) drawHologram(z, st, t, vm); }
+    if (summonZone(k)) { if (!window.AR3D) drawHologram(z, st, t, vm); }
     else if (k.startsWith("ST_") || k === "FIELD") drawPanel(z, t, vm);
   }
 }

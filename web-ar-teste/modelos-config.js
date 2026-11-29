@@ -8,6 +8,16 @@ export const MODEL_CONFIG = {
   nash_knight: { size: 1.8, passcode: 34876719, aliases: ["n.as.h._knight", "nash"] },    // N.As.H. Knight
   buzzsaw_shark: { size: 0.7, passcode: 7150545, aliases: ["serra", "buzzsaw"] },   // "serra pode ser menor também" (responsável, 2026-11-27)
   abyss_shark: { size: 1.0, passcode: 61496006, aliases: ["abyss"] },
+  // Modelos animados de 2026-11-28 (Downloads\Modelos 3D\animados). Passcodes tirados de cartas-indice.json pelo nome
+  // da carta; a carta de cada arquivo foi deduzida pelo nome do arquivo (confirmar com o responsável).
+  cristal_shark: { size: 1.0, passcode: 98881700, aliases: ["crystal_shark"] },                 // Crystal Shark
+  drake_shark: { size: 1.0, passcode: 81096431 },                                                // Drake Shark
+  hydrojato: { size: 1.0, passcode: 90315086, aliases: ["hydrojet", "hydrojet_shark"] },        // Hydrojet Shark
+  hope_ray_lancer: { size: 1.0, passcode: 1269512 },                                             // Full Armored Utopic Ray Lancer
+  shark_drake: { size: 1.0, passcode: 65676461 },                                                // Number 32: Shark Drake
+  shark_drake_leveiss: { size: 1.0, passcode: 7628844 },                                         // Number C32: Shark Drake LeVeiss
+  number101_dark: { size: 1.0, passcode: 12744567 },                                             // Number C101: Silent Honor DARK
+  silent_honor_ark: { size: 1.0, passcode: 2419596, aliases: ["silent honor ark"] },            // Number 101: Silent Honor ARK
 };
 export function sizeOf(id) { return (MODEL_CONFIG[id] && MODEL_CONFIG[id].size) || 1; }
 
@@ -19,7 +29,7 @@ export function modelForPasscode(pc) {
 
 /** Nome de arquivo (ex.: "Abyss_Shark", "serra") -> id do modelo na configuração (ou o próprio nome). */
 export function canonicalId(fileBase) {
-  const n = fileBase.toLowerCase().trim();
+  const n = fileBase.toLowerCase().trim().replace(/[\s_-]v\d+$/, "");   // "serra_v5", "Abyss_Shark_v4": versão não faz parte do id
   for (const [id, c] of Object.entries(MODEL_CONFIG)) if (id === n || (c.aliases || []).includes(n)) return id;
   return n;
 }

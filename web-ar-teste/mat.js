@@ -274,6 +274,20 @@ function sanity(zones, Z) {
   return null;
 }
 
+// Quanto as cores médias das casas de monstro (colunas 1–5, fileira 0) variam entre si. null se < 3 inteiras na imagem.
+function monsterSpread(rgba, H) {
+  const cols = [];
+  for (let k = 1; k <= 5; k++) {
+    const q = [[k - 0.35, -0.35], [k + 0.35, -0.35], [k + 0.35, 0.35], [k - 0.35, 0.35]].map(([x, y]) => applyH(H, x, y));
+    if (q.some(([x, y]) => !(x >= 0 && y >= 0 && x < rgba.cols && y < rgba.rows))) continue;
+    const p = zonePatch(rgba, q), m = [0, 0, 0];
+    for (let i = 0; i < p.length; i += 4) for (let c = 0; c < 3; c++) m[c] += p[i + c];
+    cols.push(m.map((v) => v / (p.length / 4)));
+  }
+  if (cols.length < 3) return null;
+  const med = [0, 1, 2].map((c) => median(cols.map((v) => v[c])));
+  return Math.max(...cols.map((v) => Math.hypot(v[0] - med[0], v[1] - med[1], v[2] - med[2])));
+}
 // Cadastro da metade do jogador a partir de um quadro RGBA (cv.Mat).
 function registerNearHalf(rgba) {
   const cands = findCandidates(rgba);
@@ -289,12 +303,13 @@ function registerNearHalf(rgba) {
   if (!H) return { ok: false, error: "não consegui alinhar as colunas", zones: Z.length, rows: rows.length };
   // Coluna deslocada: as zonas são iguais lado a lado, então "quantas zonas a grade acerta" quase empata.
   // A pista que decide: ALÉM das pontas (antes do Campo/Deck Extra e depois do Cemitério/Deck) não há zona.
-  // Nota = acertos nas 14 casas − 2 × zonas encontradas além das pontas − 2 × casas fora da imagem.
+  // Nota = acertos nas 14 casas − 2 × zonas encontradas além das pontas. Casas fora da imagem (celular perto ou de
+  // lado: Campo/Cemitério cortados) só desempatam, senão a grade "foge" uma coluna para caber na tela.
   const hitAt = (kk, rr) => {
     const [x, y] = applyH(H, kk, rr), [x2] = applyH(H, kk + 0.5, rr), tol = 0.7 * Math.abs(x2 - x);
     return { hit: Z.some((z) => Math.hypot(z.x - x, z.y - y) < tol), out: x < 0 || x > rgba.cols || y < 0 || y > rgba.rows };
   };
-  let best = null;
+  const cand = [];
   for (const d of [0, -1, 1, -2, 2]) {
     let hits = 0, outside = 0, beyond = 0;
     for (let rr = 0; rr < 2; rr++) {
@@ -306,9 +321,22 @@ function registerNearHalf(rgba) {
         const h = hitAt(kk, rr); if (!h.out && !nearEdge) beyond += h.hit;
       }
     }
-    const score = hits - 2 * beyond - 2 * outside;
+    const score = hits - 2 * beyond - 0.1 * outside;
     if (globalThis.__DEBUG_SHIFT) console.log('  deslocamento', d, 'acertos', hits, 'além das pontas', beyond, 'fora', outside, 'nota', score);
-    if (!best || score > best.score) best = { d, score };
+    cand.push({ d, score });
+  }
+  cand.sort((a, b) => b.score - a.score);
+  let best = cand[0];
+  // Empate (uma ponta fora da imagem e a outra cortada na borda): as 5 Zonas de Monstro são impressas IGUAIS entre si e
+  // o Campo/Cemitério são diferentes. Fica a grade em que as casas de monstro têm a cor média mais parecida.
+  const tied = cand.filter((c) => c.score >= best.score - 0.5);
+  if (tied.length > 1) {
+    for (const c of tied) c.spread = monsterSpread(rgba, mul3(H, [1, 0, c.d, 0, 1, 0, 0, 0, 1]));
+    if (tied.every((c) => c.spread != null)) {
+      tied.sort((a, b) => a.spread - b.spread);
+      if (globalThis.__DEBUG_SHIFT) console.log('  empate:', tied.map((c) => `d${c.d} cor ${c.spread.toFixed(1)}`).join(', '));
+      if (tied[0].spread < 0.6 * tied[1].spread) best = tied[0];
+    }
   }
   if (best.d) { const T = [1, 0, best.d, 0, 1, 0, 0, 0, 1]; H = mul3(H, T); }
   const zones = {};
@@ -320,6 +348,60 @@ function registerNearHalf(rgba) {
   if (bad) return { ok: false, error: "resultado incoerente (" + bad + ")", zones: Z.length, rows: rows.length };
   const used = pair[0].idx.concat(pair[1].idx).map((m) => Z[m]);
   return { ok: true, H, zones, nZones: Z.length, nRows: rows.length, sPx: median(used.map((z) => z.s)), lPx: median(used.map((z) => z.l)) };
+}
+
+// ---------------------------------------------------------------- cadastro com o celular inclinado
+// Com o celular baixo/perto, a perspectiva achata as casas (a carta parece quadrada ou "deitada") e o cadastro não
+// acha as fileiras. Correção: girar o quadro como se a câmera olhasse de cima (homografia de rotação K·R·K⁻¹ em
+// volta do eixo horizontal da câmera, pela inclinação "el" abaixo do horizonte), cadastrar nessa vista e voltar.
+// Só precisa do campo de visão horizontal; a distância não importa para uma rotação pura.
+function tiltRectifier(W, H, hfovDeg, elDeg) {
+  const f = (W / 2) / Math.tan((hfovDeg * Math.PI) / 360), a = ((90 - elDeg) * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a);
+  const K = [f, 0, W / 2, 0, f, H / 2, 0, 0, 1], Ki = [1 / f, 0, -W / (2 * f), 0, 1 / f, -H / (2 * f), 0, 0, 1];
+  const Hv = mul3(K, mul3([1, 0, 0, 0, c, -s, 0, s, c], Ki));
+  // linhas muito perto do horizonte viram uma faixa enorme (lado do oponente): corta a partir de onde o raio
+  // desce pelo menos ~14° abaixo do horizonte
+  let y0 = 0;
+  for (; y0 < H * 0.6; y0 += 2) { const dy = (y0 - H / 2) / f, n = Math.hypot(dy, 1); if ((s * dy + c) / n > 0.25) break; }
+  const corners = [[0, y0], [W, y0], [W, H], [0, H]].map(([x, y]) => applyH(Hv, x, y));
+  const xs = corners.map((p) => p[0]), ys = corners.map((p) => p[1]);
+  const bw = Math.max(...xs) - Math.min(...xs), bh = Math.max(...ys) - Math.min(...ys);
+  const k = Math.min(1.3, 1000 / bw, 900 / bh);
+  const T = [k, 0, -k * Math.min(...xs), 0, k, -k * Math.min(...ys), 0, 0, 1];
+  return { H: mul3(T, Hv), w: Math.round(bw * k), h: Math.round(bh * k) };
+}
+function inv3h(m) {
+  const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+  return [A, -(b * i - c * h), b * f - c * e, B, a * i - c * g, -(a * f - c * d), C, -(a * h - b * g), a * e - b * d].map((v) => v / det);
+}
+/** Cadastro tentando várias inclinações (a do sensor primeiro, se houver). Mesmo formato de registerNearHalf + tilt. */
+function registerAuto(rgba, hfovDeg, sensorTilt) {
+  const tilts = [];
+  if (sensorTilt > 20 && sensorTilt < 88) tilts.push(Math.round(sensorTilt));
+  for (const t of [90, 62, 52, 44, 37]) if (!tilts.some((x) => Math.abs(x - t) < 4)) tilts.push(t);
+  let firstErr = null;
+  for (const el of tilts) {
+    let r;
+    if (el >= 88) r = registerNearHalf(rgba);
+    else {
+      const R = tiltRectifier(rgba.cols, rgba.rows, hfovDeg, el), Mm = cv.matFromArray(3, 3, cv.CV_64F, R.H), out = new cv.Mat();
+      cv.warpPerspective(rgba, out, Mm, new cv.Size(R.w, R.h), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0, 0, 0, 255));
+      Mm.delete();
+      try { r = registerNearHalf(out); } finally { out.delete(); }
+      if (r.ok) {
+        // volta para o quadro original. sPx/lPx: mantém a razão casa/passo medida na vista de cima
+        const back = inv3h(R.H), H = mul3(back, r.H);
+        const pitch = (h) => [Math.hypot(...[0, 1].map((i) => applyH(h, 4, 0.5)[i] - applyH(h, 2, 0.5)[i])) / 2, Math.hypot(...[0, 1].map((i) => applyH(h, 3, 1)[i] - applyH(h, 3, 0)[i]))];
+        const pr = pitch(r.H), po = pitch(H);
+        const zones = {};
+        for (const [k, z] of Object.entries(r.zones)) zones[k] = { ...z, quad: z.quad.map(([x, y]) => applyH(back, x, y)), center: applyH(back, ...z.center) };
+        r = { ...r, H, zones, sPx: (r.sPx / pr[0]) * po[0], lPx: (r.lPx / pr[1]) * po[1] };
+      }
+    }
+    if (r.ok) return { ...r, tilt: el };
+    if (!firstErr) firstErr = r.error;
+  }
+  return { ok: false, error: firstErr || "não achei o tapete" };
 }
 
 // ---------------------------------------------------------------- leitura das zonas
@@ -595,7 +677,8 @@ function findCardNear(rgba, Hg, gk, gr) {
   }
   if (!best) return null;
   const [k, r] = R.toGrid(best.x, best.y);
-  return { gk: k, gr: r, th: best.th, s: best.s, l: best.l };
+  // vista de cima em mm iguais nos 2 eixos: lado longo mais perto da horizontal (eixo das colunas) = carta deitada
+  return { gk: k, gr: r, th: best.th, s: best.s, l: best.l, def: Math.abs(Math.cos(best.th)) > Math.abs(Math.sin(best.th)) };
 }
 /** Cantos da carta na imagem (para recortar e identificar), ampliados por "grow". */
 function cardQuad(Hg, card, grow) {
@@ -689,4 +772,15 @@ function snapGrid(rgba, H0) {
   return { H, score: lastScore };
 }
 
-if (typeof module !== "undefined") module.exports = { snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+// ---------------------------------------------------------------- guarda de deformação do rastreio
+// Quanto o contorno do campo (4 cantos na imagem) mudou de área e de proporção entre duas posições.
+// Devolve a maior variação relativa (0,15 = 15%). Pura: testável sem câmera.
+function quadDeform(qa, qb) {
+  const len = (q, i) => Math.hypot(q[(i + 1) % 4][0] - q[i][0], q[(i + 1) % 4][1] - q[i][1]);
+  const ratio = (q) => (len(q, 0) + len(q, 2)) / Math.max(1e-6, len(q, 1) + len(q, 3));
+  const aa = Math.abs(polyArea(qa)), ab = Math.abs(polyArea(qb));
+  if (!(aa > 0) || !(ab > 0) || !convex(qa)) return Infinity;
+  return Math.max(Math.abs(aa / ab - 1), Math.abs(ratio(qa) / ratio(qb) - 1));
+}
+
+if (typeof module !== "undefined") module.exports = { registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
