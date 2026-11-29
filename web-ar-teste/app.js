@@ -428,11 +428,15 @@ let lastFrameForId = null;
 let cardIndex = null;
 const ID_MIN = 12;                  // pontos mínimos (medido: carta 22–31, zona vazia 0–8)
 const idState = {};                 // zona -> { tries, timer }
+let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 async function loadIndex() {
   try {
     const r = await fetch("cartas-indice.json"); cardIndex = loadCardIndex(await r.json());
   } catch (e) { cardIndex = null; console.error("índice de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.7")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
+// Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
+function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
 function grabHiRes() {
   const c = grabHiRes.c || (grabHiRes.c = document.createElement("canvas"));
   c.width = video.videoWidth; c.height = video.videoHeight;
@@ -468,7 +472,10 @@ function identifyZone(k) {
   const ok = r && r.best && r.best.score >= ID_MIN && r.second.score <= r.best.score / 2;
   const id = idState[k] || (idState[k] = { tries: 0 });
   const pos = PENDULUM.has(k) ? "ATK" : found ? (found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada que a casa
-  if (ok) {
+  if (ok && PENDULUM.has(k) && !isPendulumCard(r.best.passcode)) {
+    track[k].card = r.best;
+    setStatus(`${r.best.name} na Zona do Pêndulo: não é carta de Pêndulo, nenhum monstro.`, "warn");
+  } else if (ok) {
     track[k].card = r.best;
     const model = modelForPasscode(r.best.passcode);
     if (model) AR3D.summon(k, model, pos);
@@ -476,6 +483,8 @@ function identifyZone(k) {
     setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");
   } else if (++id.tries < 4) {
     id.timer = setTimeout(() => identifyZone(k), 250);       // tenta de novo (mão saindo, foco, etc.)
+  } else if (PENDULUM.has(k)) {
+    setStatus("Não reconheci a carta da Zona do Pêndulo: nenhum monstro.", "warn");   // sem saber se é Pêndulo, não invoca
   } else {
     const fb = $("model-pick").value;
     if (fb) AR3D.summon(k, fb, pos); else AR3D.summonLabel(k, "?", pos, "carta não reconhecida");
@@ -502,7 +511,7 @@ function onZoneChange(k, old, now) {
     if (idState[k]) clearTimeout(idState[k].timer);
     idState[k] = { tries: 0 };
     if (cardIndex) setTimeout(() => identifyZone(k), 0);
-    else { const fb = $("model-pick").value; if (fb) AR3D.summon(k, fb, now); else AR3D.summonLabel(k, "?", now, "índice de cartas não carregado"); }
+    else if (!PENDULUM.has(k)) { const fb = $("model-pick").value; if (fb) AR3D.summon(k, fb, now); else AR3D.summonLabel(k, "?", now, "índice de cartas não carregado"); }
   } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; dropCard(k); AR3D.remove(k); }
   else if (old && now && !PENDULUM.has(k)) AR3D.setPosition(k, cardPosition(k) || now);
   for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;

@@ -27,14 +27,14 @@
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
 ## Estado (2026-11-28)
-- `main` = v1.6. GitHub `wip-v1.7` ainda = `main` (o 1º commit da v1.7 falhou no PowerShell; o celular testou a v1.6).
+- `main` = v1.6. GitHub `wip-v1.7` = commit 8ca1176 (v1.7 sem a regra do Pêndulo); Pages aponta para `wip-v1.7`. Git do PC: identidade configurada só no repo.
 - v1.7 no disco, sem commit:
   - "Analisar tapete" com celular baixo/perto: `registerAuto` endireita o quadro pela inclinação (`tiltRectifier`, K·R·K⁻¹; sensor + 90/62/52/44/37°) antes de `registerNearHalf`; casas fora da imagem só desempatam a coluna; empate → `monsterSpread` (as 5 Zonas de Monstro têm a mesma cor).
-  - Zonas do Pêndulo (ST_1/ST_5) também invocam monstros, sempre em ATK (`summonZone`, `PENDULUM`).
+  - Zonas do Pêndulo (ST_1/ST_5): só carta de Pêndulo invoca (sempre ATK); magia/armadilha ou carta não reconhecida ali não invoca nada. Tipo vem de `cartas-tipos.json` (gerado por `tools/card-data/build_card_types.py` a partir de `data/decks` + `data/cards/initial_set.json`). Deck Shark atual não tem Pêndulo.
   - Câmera parada (`fixedCam`), guarda de deformação (`quadDeform` > 15%), `findCardNear` → `def`, posição pela carta (`cardPosition`).
   - AnimationMixer Summon → Defense → Defense_Idle; saída por crossfade para Idle; sem Defense → gira 90°.
   - `modelos-config.js`: 8 modelos animados novos com passcode (do `cartas-indice.json`, carta deduzida pelo nome do arquivo); `canonicalId` ignora `_vN`/` vN`. Scripts com `?v=1.7` (cache do celular).
-- Testes da v1.7 (fora do celular): cadastro em 9 vistas simuladas (60–27 cm, de lado, girado) + 2 fotos reais do tapete do usuário (inclinadas, Campo/Cemitério cortados): todos certos. Chrome headless com a foto real como câmera: cadastro 2,5 s, carta deitada na M3 → DEF → Abyss_Shark em Defense_Idle; carta em pé na S5 (Pêndulo) → Idle.
+- Testes da v1.7 (fora do celular): cadastro em 9 vistas simuladas (60–27 cm, de lado, girado) + 2 fotos reais do tapete do usuário (inclinadas, Campo/Cemitério cortados): todos certos. Chrome headless com a foto real como câmera: cadastro 2,5 s, carta deitada na M3 → DEF → Abyss_Shark em Defense_Idle; Zona do Pêndulo: carta desconhecida e magia não invocam, Pêndulo invoca (reconhecimento simulado).
 - Não testado no celular: v1.4 a v1.7.
 
 ## Erros a não repetir
