@@ -1,0 +1,86 @@
+/* Giroscópio: orientação do celular -> giro da câmera entre dois instantes -> homografia de rotação (K·R·K⁻¹).
+ * Serve para a grade e os monstros acompanharem o celular a cada quadro da tela, entre uma leitura da câmera e outra.
+ * Convenção da orientação: a mesma do DeviceOrientationControls do three.js (câmera olhando para fora da traseira,
+ * eixos da TELA: x direita, y cima, z para quem olha), já corrigida pela rotação da tela (retrato/paisagem).
+ * Tempos: performance.now() (mesma base do requestVideoFrameCallback).
+ */
+"use strict";
+const Gyro = (() => {
+  const D = Math.PI / 180, hist = [];
+  let listening = false, enabled = true;
+  const qMul = (a, b) => [
+    a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+    a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+    a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+    a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]];
+  const qConj = (q) => [-q[0], -q[1], -q[2], q[3]];
+  const qAxis = (ax, ang) => { const s = Math.sin(ang / 2); return [ax[0] * s, ax[1] * s, ax[2] * s, Math.cos(ang / 2)]; };
+  /** Orientação da câmera (quaternion [x,y,z,w]) a partir de alpha/beta/gamma (graus) e do ângulo da tela. */
+  function cameraQuat(alpha, beta, gamma, screenDeg) {
+    const x = beta * D, y = alpha * D, z = -gamma * D;          // Euler YXZ
+    const c1 = Math.cos(x / 2), c2 = Math.cos(y / 2), c3 = Math.cos(z / 2), s1 = Math.sin(x / 2), s2 = Math.sin(y / 2), s3 = Math.sin(z / 2);
+    let q = [s1 * c2 * c3 + c1 * s2 * s3, c1 * s2 * c3 - s1 * c2 * s3, c1 * c2 * s3 - s1 * s2 * c3, c1 * c2 * c3 + s1 * s2 * s3];
+    q = qMul(q, qAxis([1, 0, 0], -Math.PI / 2));               // câmera olha para fora da traseira
+    return qMul(q, qAxis([0, 0, 1], -screenDeg * D));          // rotação da tela
+  }
+  function slerp(a, b, t) {
+    let d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+    if (d < 0) { b = b.map((v) => -v); d = -d; }
+    if (d > 0.9995) { const r = a.map((v, i) => v + t * (b[i] - v)); const n = Math.hypot(...r); return r.map((v) => v / n); }
+    const th = Math.acos(d), s = Math.sin(th), wa = Math.sin((1 - t) * th) / s, wb = Math.sin(t * th) / s;
+    return a.map((v, i) => wa * v + wb * b[i]);
+  }
+  /** Orientação no instante t (interpolada; fora do histórico, a ponta mais próxima). null sem dados. */
+  function qAt(t) {
+    if (!hist.length) return null;
+    if (t <= hist[0].t) return hist[0].q;
+    const n = hist.length; if (t >= hist[n - 1].t) return hist[n - 1].q;
+    let lo = 0, hi = n - 1;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (hist[m].t <= t) lo = m; else hi = m; }
+    return slerp(hist[lo].q, hist[hi].q, (t - hist[lo].t) / (hist[hi].t - hist[lo].t));
+  }
+  function qToM(q) {
+    const [x, y, z, w] = q;
+    return [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+      2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+      2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)];
+  }
+  /** Homografia (3×3 em linhas) que leva um pixel da imagem no instante da orientação q0 para o instante de q1
+   *  (só giro; para a mesa a 30–60 cm e giros de mão o deslocamento é pequeno e a câmera corrige). */
+  function rotH(q0, q1, W, H, hfovDeg) {
+    const M = qToM(qMul(qConj(q1), q0)), c = [1, -1, -1];      // eixos three.js -> OpenCV (y para baixo, z para a frente)
+    const R = M.map((v, i) => v * c[Math.floor(i / 3)] * c[i % 3]);
+    const f = (W / 2) / Math.tan((hfovDeg * D) / 2), cx = W / 2, cy = H / 2;
+    const K = [f, 0, cx, 0, f, cy, 0, 0, 1], Ki = [1 / f, 0, -cx / f, 0, 1 / f, -cy / f, 0, 0, 1];
+    const m3 = (a, b) => { const r = new Array(9).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j]; return r; };
+    return m3(K, m3(R, Ki));
+  }
+  /** Homografia de giro entre dois instantes (identidade sem giroscópio ou desligado). */
+  function between(t0, t1, W, H, hfovDeg) {
+    const a = enabled && qAt(t0), b = enabled && qAt(t1);
+    return a && b ? rotH(a, b, W, H, hfovDeg) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+  }
+  function screenDeg() { return (screen.orientation && screen.orientation.angle) || window.orientation || 0; }
+  function start() {
+    if (listening || typeof window === "undefined" || typeof DeviceOrientationEvent === "undefined") return;
+    listening = true;
+    window.addEventListener("deviceorientation", (e) => {
+      if (e.alpha == null || e.beta == null || e.gamma == null) return;
+      // relógio da página (mesma base do vídeo); o timeStamp do evento nem sempre está nessa base
+      const t = performance.now();
+      hist.push({ t, q: cameraQuat(e.alpha, e.beta, e.gamma, screenDeg()) });
+      while (hist.length > 2 && t - hist[0].t > 3000) hist.shift();
+    });
+  }
+  // Conferência automática: a previsão do giroscópio tem que chegar mais perto da posição medida pela câmera do
+  // que "não mexer". Se, com movimento de verdade, ela errar mais na maioria das vezes, o giroscópio é desligado
+  // (sensor com eixos trocados neste aparelho, por exemplo).
+  let good = 0, bad = 0;
+  function check(errGyro, errStill) {
+    if (!enabled || errStill < 6) return;
+    if (errGyro < errStill) good++; else bad++;
+    if (good + bad >= 12 && bad > good) { enabled = false; console.warn("giroscópio desligado: previsões piores que a câmera", good, bad); }
+  }
+  return { start, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
+})();
+if (typeof module !== "undefined") module.exports = Gyro;

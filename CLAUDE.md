@@ -27,7 +27,11 @@
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
 ## Estado (2026-11-28)
-- `main` = v1.6. `wip-v1.7` = v1.8 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- `main` = v1.6. `wip-v1.7` = v1.9 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- v1.9 (campo mais fixo e sem travar, sem ARCore):
+  - `vision-worker.js`: toda a visão (rastreio, casas, identificação, ATK/DEF) num Web Worker (OpenCV próprio); `app.js` manda `ImageBitmap` (800 px; alta resolução só para identificar) e recebe resultados. Medido (headless, 40 s): visão na linha da tela 14,8 s → 0,4 s; maior parada 125 → 18 ms.
+  - Rastreio: `flowTrack` (Lucas-Kanade, cantos/meios das casas + `goodCorners`, ida e volta ≤ 1 px, RANSAC) desde o último quadro aceito, com a previsão do giroscópio; ORB a cada 10 quadros (ou se o fluxo falhar) corrige a deriva; guarda de deformação e cartas como antes. Simulação com a foto real girando até 8°: erro médio 0,5 px, pior 0,7 px, 27 ms/quadro.
+  - `gyro.js`: orientação (convenção DeviceOrientationControls) → `rotH` (K·R·K⁻¹); a pose mostrada a cada quadro da tela = última leitura + giro desde ela, no horário do quadro mostrado (`requestVideoFrameCallback`); horário das amostras = `performance.now()` (o `timeStamp` do evento não batia). Desliga sozinho se prever pior que a câmera (`Gyro.check`). Teste na página com eventos simulados: deslocamento igual à conta.
 - v1.8: Modo óculos na página normal (`drawHeadset`: metade central do recorte da tela em cada olho, `?olhos=N`; toque sai). `xr.html`/`xr.js`: modo AR WebXR (hit-test + camera-access + âncora; cadastro numa vista de cima em escala real 1,25 mm/px; grade projetada pela pose a cada 150 ms; modo óculos próprio). **Poco X6 Pro não tem ARCore: `xr.html` não abre nele.** `ar3d.js`: `initXR`, `setGridXR`, `setBoardMatrix`, `setAnchorLocal` (monstros num grupo `board`).
 - Testes v1.8: matemática do XR com câmera simulada (projeção 0,00 px; fixando a 42–60 cm, casas a ≤ 1,9 mm; a 27 cm, 21 mm); `xr.html` carrega sem erros (sem XR no headless); modo óculos com foto real (Chrome headless). XR nunca rodou num aparelho.
 - v1.7 no disco, sem commit:
@@ -42,9 +46,11 @@
 - Testes da v1.7 (fora do celular): cadastro em 9 vistas simuladas (60–27 cm, de lado, girado) + 2 fotos reais do tapete do usuário (inclinadas, Campo/Cemitério cortados): todos certos. Chrome headless com a foto real como câmera: cadastro 2,5 s, carta deitada na M3 → DEF → Abyss_Shark em Defense_Idle; Zona do Pêndulo: carta desconhecida e magia não invocam, Pêndulo invoca (reconhecimento simulado).
 - Foto real do usuário (carta deitada Drake Shark na M3, 1920×1080): v1.6 não achava a carta (escala) e a casa dizia ATK; v1.7 acha (59 × 86 mm, def), reconhece pela arte (17 pontos) e o drake_shark_v1 fica em Defense_Idle (Chrome headless, foto como câmera).
 - v1.7.3 (Chrome headless, foto real e versões giradas no plano do tapete): deitada p/ esquerda → DEF; em pé → ATK; deitada p/ direita → DEF; em pé → ATK; entrar já deitada p/ direita → reconhecida e DEF. As imagens giradas são reamostradas (piores que uma foto real).
-- Não testado no celular: v1.4 a v1.8.
+- Não testado no celular: v1.4 a v1.9 (o usuário testou a v1.8 no Poco: melhorou de perto; animações travavam às vezes; campo ainda mexia ao mover o celular).
 
 ## Erros a não repetir
+- Visão no laço de desenho trava as animações: manter no worker.
+- `timeStamp` de `deviceorientation` pode não estar na base do `performance.now()`.
 - Mesa lisa/escura: ORB falha (pouca textura); não depender dele.
 - `cardQuad` já saiu espelhado (arte nunca batia).
 - Recortar a CARTA, não só a casa (casa deslocada = nome errado).

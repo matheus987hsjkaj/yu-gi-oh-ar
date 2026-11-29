@@ -516,6 +516,44 @@ function acceptKey(tr, res, ok) {
 }
 function freeTracker(tr) { tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
 
+// ---------------------------------------------------------------- rastreio por fluxo óptico (Lucas-Kanade)
+// Segue de um quadro para o seguinte os pontos dados (cantos das molduras + cantos fortes do tapete). p1init: onde
+// eles devem estar (previsão do giroscópio), para giros rápidos. Conferência ida e volta: só ficam os pontos que,
+// seguidos de volta, caem a menos de 1 px de onde saíram. Devolve { H (anterior -> atual), inliers, usados } ou null.
+function flowTrack(prevGray, gray, p0, p1init) {
+  const n = p0.length; if (n < 8) return null;
+  const a = cv.matFromArray(n, 1, cv.CV_32FC2, p0.flat()), b = cv.matFromArray(n, 1, cv.CV_32FC2, (p1init || p0).flat());
+  const back = cv.matFromArray(n, 1, cv.CV_32FC2, p0.flat());
+  const st = new cv.Mat(), err = new cv.Mat(), st2 = new cv.Mat(), err2 = new cv.Mat();
+  const win = new cv.Size(21, 21), crit = new cv.TermCriteria(3, 20, 0.03);   // 3 = COUNT | EPS (nomes das constantes variam no OpenCV.js)
+  cv.calcOpticalFlowPyrLK(prevGray, gray, a, b, st, err, win, 3, crit, cv.OPTFLOW_USE_INITIAL_FLOW);
+  cv.calcOpticalFlowPyrLK(gray, prevGray, b, back, st2, err2, win, 3, crit, cv.OPTFLOW_USE_INITIAL_FLOW);
+  const src = [], dst = [];
+  for (let i = 0; i < n; i++) {
+    if (!st.data[i] || !st2.data[i]) continue;
+    const x0 = a.data32F[2 * i], y0 = a.data32F[2 * i + 1];
+    if (Math.hypot(back.data32F[2 * i] - x0, back.data32F[2 * i + 1] - y0) > 1) continue;
+    src.push(x0, y0); dst.push(b.data32F[2 * i], b.data32F[2 * i + 1]);
+  }
+  [a, b, back, st, err, st2, err2].forEach((m) => m.delete());
+  const m = src.length / 2; if (m < 12) return null;
+  const S = cv.matFromArray(m, 1, cv.CV_32FC2, src), Dm = cv.matFromArray(m, 1, cv.CV_32FC2, dst), mask = new cv.Mat();
+  const Hm = cv.findHomography(S, Dm, cv.RANSAC, 2.5, mask);
+  let inl = 0; for (let i = 0; i < mask.rows; i++) inl += mask.data[i] ? 1 : 0;
+  const H = Hm.empty() ? null : Array.from(Hm.data64F);
+  [S, Dm, mask, Hm].forEach((x) => x.delete());
+  return H && inl >= 12 ? { H, inliers: inl, used: m } : null;
+}
+/** Cantos fortes (cinza) dentro de um polígono (pixels), para o fluxo óptico. */
+function goodCorners(gray, poly, max) {
+  const mask = cv.Mat.zeros(gray.rows, gray.cols, cv.CV_8UC1), pts = cv.matFromArray(poly.length, 1, cv.CV_32SC2, poly.flat().map(Math.round));
+  const v = new cv.MatVector(); v.push_back(pts); cv.fillPoly(mask, v, new cv.Scalar(255));
+  const out = new cv.Mat(); cv.goodFeaturesToTrack(gray, out, max, 0.01, 8, mask, 5);
+  const r = []; for (let i = 0; i < out.rows; i++) r.push([out.data32F[2 * i], out.data32F[2 * i + 1]]);
+  [mask, pts, out].forEach((m) => m.delete()); v.delete();
+  return r;
+}
+
 // ---------------------------------------------------------------- identificação da carta (pela arte)
 // Índice: pontos ORB das artes do deck (cartas-indice.json). A zona é recortada em ALTA resolução
 // (quadro original da câmera), e a arte é procurada ali: ORB é invariante a rotação, então serve
@@ -853,4 +891,4 @@ function quadDeform(qa, qb) {
   return Math.max(Math.abs(aa / ab - 1), Math.abs(ratio(qa) / ratio(qb) - 1));
 }
 
-if (typeof module !== "undefined") module.exports = { cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+if (typeof module !== "undefined") module.exports = { flowTrack, goodCorners, cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

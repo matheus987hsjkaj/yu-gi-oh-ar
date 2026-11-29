@@ -1,4 +1,5 @@
-/* Teste de AR na mesa (v0.1): câmera ao vivo → cadastro da metade do jogador → ocupação/posição por zona
+/* Teste de AR na mesa (v1.9: visão em segundo plano + giroscópio)
+ * Antes (v0.1): câmera ao vivo → cadastro da metade do jogador → ocupação/posição por zona
  * → hologramas provisórios. Câmera parada (suporte). Sem identificação da carta nesta versão. */
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -10,9 +11,6 @@ const N_CONFIRM_MONSTER = 5;        // monstros: um pouco mais (~0,5 s) para a m
 
 let cvReady = false, camReady = false, showZones = true;
 let reg = null;                     // resultado do cadastro (zonas no quadro do cadastro)
-let tracker = null;                 // rastreador do tapete (pontos do quadro do cadastro)
-const cards = {};                  // zona -> carta achada: { fk, fr (lugar fixo na grade), th, s, l, tpl }
-let gOff = [0, 0];                  // correção da grade medida pelas próprias cartas (em casas)
 let lastHg = null;                  // grade -> imagem (exata) do último quadro aceito
 let Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1];   // homografia quadro do cadastro -> quadro atual (suavizada)
 let curZones = null;                // zonas reposicionadas no quadro atual (suavizadas, para desenhar)
@@ -97,6 +95,7 @@ $("btn-start").addEventListener("click", async () => {
   try {
     await openCamera(store.get("camera") || null);
     try { if ("wakeLock" in navigator) await navigator.wakeLock.request("screen"); } catch (e) {}
+    Gyro.start(); watchVideoFrames();                         // giroscópio e horário de cada quadro do vídeo
     startTiltSensor();                                       // a inclinação ajuda o "Analisar tapete" com o celular baixo
     setStatus(cvReady ? "Pronto. Com a sua metade vazia, toque em Cadastrar." : "Câmera ok. Aguardando a visão computacional…", cvReady ? "ok" : "warn");
     updateButtons();
@@ -142,14 +141,12 @@ function grabFrame() {
 // ---------- cadastro ----------
 // Aplica um cadastro (automático ou marcado à mão) usando o quadro m.
 function applyRegistration(m, r, dt) {
-  for (const k in lastPatch) delete lastPatch[k];
   reg = r; empty = {}; curZones = r.zones;
   setPitchMM(fieldPitchMM(r));                 // tamanho real das casas (o tapete do responsável é maior que o padrão)
   console.log("passo das casas (mm):", PITCH_MM.map(Math.round).join(" × ")); Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
-  for (const k of Object.keys(cards)) dropCard(k); gOff = [0, 0]; lastHg = null; lastHtrack = [1, 0, 0, 0, 1, 0, 0, 0, 1]; deformRun = null;
-  for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
-  if (tracker) freeTracker(tracker);
-  tracker = makeTracker(m);
+  lastHg = mul3([1, 0, 0, 0, 1, 0, 0, 0, 1], r.H); lastVis = null; lastSentT = 0;
+  for (const k of Object.keys(r.zones)) { if (idState[k]) clearTimeout(idState[k].timer); track[k] = { state: null, pend: null, n: 0 }; }
+  sendRegistration(m, r);                      // a visão (rastreio, casas, cartas) roda no worker
   let extra = "";
   if (window.AR3D) {
     for (const k of Object.keys(r.zones)) AR3D.remove(k, true);
@@ -289,88 +286,129 @@ $("btn-save").addEventListener("click", () => {
   setStatus("Foto salva. Mande para análise se o cadastro estiver falhando.", "ok");
 });
 
-// ---------- leitura por quadro ----------
+// ---------- leitura por quadro (visão em segundo plano: vision-worker.js) ----------
 function apH(h, p) { const w = h[6] * p[0] + h[7] * p[1] + h[8]; return [(h[0] * p[0] + h[1] * p[1] + h[2]) / w, (h[3] * p[0] + h[4] * p[1] + h[5]) / w]; }
-const MAX_SIMULTANEOUS = 6;
-const STILL_MAX = 14;               // variação média máxima (0–255) entre leituras para considerar a zona parada
-const lastPatch = {};
-let lastInfo = {};         // mais que isso mudando de uma vez = foi a câmera, não as cartas
-let smoothPts = null;
-
-// Posição do tapete PROPOSTA pelo rastreador (ainda não aceita).
 function inv3(m) {
   const [a, b, c, d, e, f, g, h, i] = m, A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
   return [A, -(b * i - c * h), b * f - c * e, B, a * i - c * g, -(a * f - c * d), C, -(a * h - b * g), a * e - b * d].map((v) => v / det);
 }
-// Correção pelas cartas: desloca a grade gOff casas dentro do próprio plano da mesa.
-function corrected(Htrack) { return mul3(Htrack, mul3(reg.H, mul3([1, 0, gOff[0], 0, 1, gOff[1], 0, 0, 1], inv3(reg.H)))); }
-function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
-// Mesa lisa (campo virtual) ou suporte: o rastreador acha poucos pontos ou nenhum. Aí a câmera é dada como parada
-// (a grade fica onde estava) em vez de "perder o tapete" ou tremer com pontos de ruído. As cartas reconhecidas
-// continuam corrigindo a grade (gOff). Leitura fraca (< 40 pontos) que mexeria a grade só um pouco também é ignorada.
-let lastHtrack = null;
-const WEAK_INLIERS = 40, HOLD_PX = 4;
-function refCorners() { return [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]]; }
-function cornerMove(Ha, Hb) {
-  return Math.max(...refCorners().map((p) => { const a = apH(Ha, p), b = apH(Hb, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
+const STILL_MAX = 14;               // variação média máxima (0–255) entre leituras para considerar a zona parada
+const PROC_MS = 100;                // intervalo mínimo entre leituras (o worker ainda limita: um quadro por vez)
+let smoothPts = null;
+
+// Quadro mostrado na tela: o requestVideoFrameCallback diz quando cada quadro foi capturado. A grade e os monstros
+// usam a orientação do giroscópio NESSE instante (não "agora"), senão andariam na frente do vídeo.
+const LAT_MS = parseFloat(new URLSearchParams(location.search).get("lat") || "60");   // sem captureTime: atraso estimado
+let shownT = 0;
+function watchVideoFrames() {
+  if (!video.requestVideoFrameCallback) return;
+  const cb = (now, md) => { shownT = md.captureTime || (md.expectedDisplayTime || now) - LAT_MS; video.requestVideoFrameCallback(cb); };
+  video.requestVideoFrameCallback(cb);
 }
-// Guarda de deformação: se o contorno do campo mudar mais de 15% em área ou proporção de uma leitura para a outra,
-// o rastreio errou (o celular não deforma o tapete tão rápido) e a grade fica onde estava. Se a mesma posição nova
-// se repetir por 5 leituras seguidas, foi o celular que mudou de lugar de verdade: aí ela é aceita.
-const DEFORM_MAX = 0.15, DEFORM_CONFIRM = 5;
-let deformRun = null;
-function deformOk(Hnew) {
-  const qn = refCorners().map((p) => apH(Hnew, p)), qo = refCorners().map((p) => apH(lastHtrack, p));
-  if (quadDeform(qn, qo) <= DEFORM_MAX) { deformRun = null; return true; }
-  deformRun = deformRun && quadDeform(qn, deformRun.q) <= DEFORM_MAX ? { q: qn, n: deformRun.n + 1 } : { q: qn, n: 1 };
-  if (deformRun.n >= DEFORM_CONFIRM) { deformRun = null; return true; }
-  return false;
+const frameT = () => shownT || performance.now() - LAT_MS;
+
+// ---------- worker ----------
+const vision = new Worker("vision-worker.js?v=1.9");
+let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
+const idWait = {};                  // zona -> resolve da identificação pedida
+vision.onmessage = (e) => {
+  const m = e.data;
+  if (m.error) console.warn("visão:", m.type, m.error, m.stack || "");
+  if (m.type === "init") { visionReady = true; if (!m.hasIndex) console.warn("visão: sem índice de cartas"); updateButtons(); }
+  else if (m.type === "register" && !m.error) regSent = true;
+  else if (m.type === "frame") { visionBusy = false; if (!m.error) onVision(m); }
+  else if (m.type === "identify") onIdentified(m);
+  else if (m.type === "findCard") onFoundCard(m);
+};
+vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na visão em segundo plano: " + e.message, "bad"); };
+vision.postMessage({ type: "init" });
+let regSent = false;
+function sendRegistration(m, r) {
+  regSent = false; visPose = null; visionBusy = false;
+  const img = new ImageData(new Uint8ClampedArray(m.data), m.cols, m.rows);
+  createImageBitmap(img).then((bmp) => {
+    const plain = { H: r.H, sPx: r.sPx, lPx: r.lPx, virtual: !!r.virtual, zones: {} };
+    for (const [k, z] of Object.entries(r.zones)) plain.zones[k] = { k: z.k, rr: z.rr, quad: z.quad, center: z.center };
+    vision.postMessage({ type: "register", bmp, reg: plain, pitch: PITCH_MM }, [bmp]);
+    vision.postMessage({ type: "fixedCam", on: fixedCam });
+  });
 }
-// Câmera parada (suporte): não roda o rastreador; a grade fica exatamente onde foi fixada.
+async function pumpVision(t) {
+  if (!reg || !visionReady || !regSent || visionBusy || t - lastProc < PROC_MS || !video.videoWidth) return;
+  visionBusy = true; lastProc = t;
+  const tf = frameT(), w = PROC_W, h = Math.round((PROC_W * video.videoHeight) / video.videoWidth);
+  let bmp;
+  try { bmp = await createImageBitmap(video, { resizeWidth: w, resizeHeight: h, resizeQuality: "medium" }); } catch (e) { visionBusy = false; return; }
+  // previsão do giroscópio do último quadro enviado até este (ponto de partida do fluxo óptico)
+  const Hgyro = lastSentT ? Gyro.between(lastSentT, tf, w, h, applyFov()) : null;
+  const states = {}; for (const [k, s] of Object.entries(track)) states[k] = s.state;
+  vision.postMessage({ type: "frame", id: ++frameSeq, bmp, Hgyro, states, tf }, [bmp]);
+  vision.lastT = tf;
+}
+
+// Mesa lisa ou suporte: "Câmera parada" não roda o rastreador; a grade fica exatamente onde foi fixada.
 let fixedCam = store.get("camParada") === "1";
 function showFixedCam() { $("btn-fixcam").textContent = "Câmera parada: " + (fixedCam ? "ligada" : "desligada"); }
 showFixedCam();
 $("btn-fixcam").addEventListener("click", () => {
-  fixedCam = !fixedCam; store.set("camParada", fixedCam ? "1" : "0"); deformRun = null; showFixedCam();
+  fixedCam = !fixedCam; store.set("camParada", fixedCam ? "1" : "0"); showFixedCam();
+  vision.postMessage({ type: "fixedCam", on: fixedCam });
   setStatus(fixedCam ? "Câmera parada: a grade não se mexe mais. Desligue se for mover o celular." : "Câmera parada desligada: a grade volta a seguir o tapete.", "ok");
 });
-function proposeTracking(m) {
-  if (fixedCam) {
-    const Ht = lastHtrack || [1, 0, 0, 0, 1, 0, 0, 0, 1];
-    const r = { H: corrected(Ht), Htrack: Ht, inliers: 0, held: true, pending: null };
-    return { r, zones: zonesFor(r.H) };
-  }
-  let r = trackFrame(tracker, m);
-  if (r && lastHtrack && r.inliers < WEAK_INLIERS && cornerMove(r.H, lastHtrack) < HOLD_PX) { acceptKey(tracker, r, false); r = null; }
-  if (r && lastHtrack && !deformOk(r.H)) { acceptKey(tracker, r, false); r = null; }
-  if (!r) { if (!lastHtrack) return null; r = { H: lastHtrack, inliers: 0, held: true, pending: null }; }
-  r.Htrack = r.H;
-  // As cartas já reconhecidas são marcos fixos na mesa: onde elas aparecem mostra quanto o rastreamento escorregou.
-  const list = Object.values(cards);
-  if (list.length) {
-    const Hg = mul3(corrected(r.Htrack), reg.H);
-    let dk = 0, dr = 0, n = 0;
-    for (const c of list) {
-      const t = trackCard(m, Hg, c.fk, c.fr, c.tpl);
-      c.score = t.score;
-      if (t.score >= 0.6) { dk += t.gk - c.fk; dr += t.gr - c.fr; n++; }
-    }
-    if (n) {
-      const lim = (v) => Math.max(-0.25, Math.min(0.25, v));
-      gOff = [gOff[0] + 0.7 * lim(dk / n), gOff[1] + 0.7 * lim(dr / n)];
-    }
-  }
-  r.H = corrected(r.Htrack);
-  return { r, zones: zonesFor(r.H) };
-}
 
-// Aceita a posição: suaviza para desenhar e atualiza a câmera 3D.
-function acceptTracking(r) {
+let rejected = 0, lastVis = null;
+function onVision(m) {
+  const tf = vision.lastT;
+  if (!m.ok) {
+    lost++;
+    if (lost >= 3) setStatus("Perdi o tapete de vista — aponte a câmera de volta para a sua metade.", "warn");
+    return;
+  }
+  lost = 0;
+  if (m.rejected) {
+    if (++rejected >= 12) setStatus("Não estou conseguindo reencontrar a sua metade. Volte o celular para a posição do cadastro ou toque em Recadastrar.", "warn");
+    return;
+  }
+  rejected = 0; lastSentT = tf;
+  // conferência do giroscópio: a previsão desde a leitura anterior tem que chegar mais perto que "não mexer"
+  if (lastVis && Gyro.active()) {
+    const Hp = mul3(Gyro.between(lastVis.t, tf, proc.width, proc.height, applyFov()), lastVis.H);
+    const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
+    const err = (H) => Math.max(...ref.map((p) => { const a = apH(H, p), b = apH(m.H, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
+    Gyro.check(err(Hp), err(lastVis.H));
+  }
+  lastVis = { H: m.H, t: tf };
+  visPose = { H: m.H, q: tf };
+  lastHg = m.Hg;
+  readZones = zonesFor(m.H);
+  for (const [k, key] of Object.entries(m.obs)) {
+    const t = track[k], mot = m.mot[k]; t.mot = mot;
+    if (key === t.state) { t.pend = null; t.n = 0; continue; }
+    if (mot >= STILL_MAX) { t.pend = null; t.n = 0; continue; }   // algo se mexendo na zona: espera parar
+    if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
+    const need = summonZone(k) ? N_CONFIRM_MONSTER : N_CONFIRM;
+    if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
+  }
+  checkPositions();
+  const nowT = performance.now(); fps = 0.8 * fps + 0.2 * (1000 / Math.max(PROC_MS, nowT - (onVision.lastT || nowT - 1000))); onVision.lastT = nowT;
+  if (lost < 3 && (!onVision.lastMsg || nowT - onVision.lastMsg > 1000)) {
+    onVision.lastMsg = nowT;
+    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · ${m.flow ? "fluxo" : m.held ? "parado" : "ORB"}${Gyro.active() ? " · giroscópio" : ""}${fixedCam ? " · câmera parada" : ""}`, "ok");
+  }
+}
+function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
+
+// Pose mostrada a cada quadro da tela: última leitura da câmera + giro do celular desde ela (giroscópio).
+function updateShownPose() {
+  if (!visPose || !reg) return;
+  const Hg = Gyro.between(visPose.q, frameT(), proc.width, proc.height, applyFov());
+  const Hpred = mul3(Hg, visPose.H);
   const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
-  const now = ref.map((p) => apH(r.H, p));
+  const now = ref.map((p) => apH(Hpred, p));
   if (!smoothPts) smoothPts = now;
+  // tremor pequeno (ruído da leitura) é suavizado; movimento de verdade passa direto
   const move = Math.max(...now.map((p, i) => Math.hypot(p[0] - smoothPts[i][0], p[1] - smoothPts[i][1])));
-  const a = Math.min(1, 0.45 + move / 25);
+  const a = Math.min(1, 0.55 + move / 12);
   smoothPts = smoothPts.map((p, i) => [p[0] + a * (now[i][0] - p[0]), p[1] + a * (now[i][1] - p[1])]);
   const s = cv.matFromArray(4, 1, cv.CV_32FC2, ref.flat()), d = cv.matFromArray(4, 1, cv.CV_32FC2, smoothPts.flat());
   const M = cv.getPerspectiveTransform(s, d); Hcur = Array.from(M.data64F); s.delete(); d.delete(); M.delete();
@@ -379,147 +417,68 @@ function acceptTracking(r) {
   if (window.AR3D) AR3D.updatePose(mul3(Hcur, reg.H));
 }
 
-let rejected = 0;                   // leituras seguidas com posição do tapete recusada
-function processFrame() {
-  const m = grabFrame(); if (!m) return;
-  const prop = proposeTracking(m);
-  if (!prop) {
-    lost++;
-    if (lost >= 3) setStatus("Perdi o tapete de vista — aponte a câmera de volta para a sua metade.", "warn");
-    m.delete(); return;                       // sem tapete: não muda nenhuma zona
-  }
-  lost = 0;
-  const obs = {}, still = {}, patches = {};
-  for (const [k, z] of Object.entries(prop.zones)) {
-    const patch = zonePatch(m, z.quad);
-    const o = readZone(patch, empty[k]);
-    obs[k] = o.occupied ? o.position : null;
-    patches[k] = patch;
-  }
-  // Conferência: se de repente muitas zonas "mudaram", a posição proposta está errada
-  // (o tapete tem fileiras e colunas parecidas e o rastreador pode encaixar deslocado).
-  const changing = Object.keys(obs).filter((k) => obs[k] !== track[k].state).length;
-  if (changing > MAX_SIMULTANEOUS) {
-    acceptKey(tracker, prop.r, false);
-    rejected++;
-    if (rejected >= 12) setStatus("Não estou conseguindo reencontrar a sua metade. Volte o celular para a posição do cadastro ou toque em Recadastrar.", "warn");
-    m.delete(); return;
-  }
-  rejected = 0;
-  acceptKey(tracker, prop.r, true);
-  acceptTracking(prop.r);
-  readZones = prop.zones; lastHg = mul3(prop.r.H, reg.H); lastHtrack = prop.r.Htrack;
-  lastFrameForId = m;                         // usado pela identificação de cartas (liberado por ela)
-  for (const [k, key] of Object.entries(obs)) {
-    const mot = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k];
-    const t = track[k]; t.mot = mot;
-    if (key === t.state) { t.pend = null; t.n = 0; continue; }
-    if (mot >= STILL_MAX) { t.pend = null; t.n = 0; continue; }   // algo se mexendo na zona: espera parar
-    if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
-    const need = summonZone(k) ? N_CONFIRM_MONSTER : N_CONFIRM;
-    if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
-  }
-  checkPositions(m);
-  if (lastFrameForId === m) { lastFrameForId = null; m.delete(); }
-}
-let lastFrameForId = null;
-
 // Ataque/defesa: girar a carta não muda a ocupação da casa, então nada avisaria a troca. A cada ~0,5 s confere uma
 // casa com monstro (rodízio): carta deitada = DEF, em pé = ATK. Só com a casa parada e 2 leituras iguais seguidas.
 const POS_EVERY_MS = 500, POS_CONFIRM = 2;
 let posTurn = 0, posLast = 0;
-function checkPositions(m) {
+function checkPositions() {
   const now = performance.now();
-  if (!window.AR3D || !lastHg || now - posLast < POS_EVERY_MS) return;
+  if (!window.AR3D || now - posLast < POS_EVERY_MS) return;
   const ks = Object.keys(track).filter((k) => summonZone(k) && !PENDULUM.has(k) && track[k].state && track[k].pos);
   if (!ks.length) return;
   posLast = now;
   const k = ks[posTurn++ % ks.length], t = track[k];
   if (t.mot >= STILL_MAX) { t.posPend = null; t.posN = 0; return; }   // mão mexendo na carta: espera
-  const f = findCardAt(m, k); if (!f) return;
+  vision.postMessage({ type: "findCard", k, purpose: "pos" });
+}
+const posWaiters = {};
+function onFoundCard(m) {
+  const k = m.k, w = posWaiters[k];
+  if (w) { delete posWaiters[k]; w(m.found); return; }
+  const t = track[k], f = m.found; if (!f || !t || !t.state || !t.pos) return;
   const p = f.def ? "DEF" : "ATK";
   if (p === t.pos) { t.posPend = null; t.posN = 0; return; }
   if (p === t.posPend) t.posN++; else { t.posPend = p; t.posN = 1; }
   if (t.posN < POS_CONFIRM) return;
   t.pos = p; t.posPend = null; t.posN = 0;
   AR3D.setPosition(k, p);
-  if (cards[k]) {                              // a carta girou: o molde antigo (outra orientação) não serve mais
-    dropCard(k);
-    cards[k] = { fk: f.gk, fr: f.gr, th: f.th, s: f.s, l: f.l, tpl: cardTemplate(m, lastHg, f) };
-    AR3D.setAnchor(k, [f.gk, f.gr]);
-  }
+  vision.postMessage({ type: "reanchor", k });                 // a carta girou: o molde antigo não serve mais
+  AR3D.setAnchor(k, [f.gk, f.gr]);
   setStatus(p === "DEF" ? "Modo de defesa." : "Modo de ataque.", "ok");
+}
+function cardPosition(k) {                                      // Promise: "DEF" | "ATK" | null
+  return new Promise((res) => { posWaiters[k] = (f) => res(f ? (f.def ? "DEF" : "ATK") : null); vision.postMessage({ type: "findCard", k }); });
 }
 
 // ---------- monstros 3D ----------
-// Identificação: quando uma carta entra numa zona de monstro, recorta a zona em ALTA resolução
-// e procura a arte entre as cartas do deck (cartas-indice.json). Reconhecida + modelo → monstro 3D;
-// reconhecida sem modelo → painel com o nome; não reconhecida → painel "?".
-let cardIndex = null;
-const ID_MIN = 12;                  // pontos mínimos (medido: carta 22–31, zona vazia 0–8)
-const ID_ART_MIN = 10;              // pela arte recortada: carta real 13–22 pontos (3 posições), casa vazia até 7 (foto real)
+// Identificação (no worker): acha a carta perto da zona, recorta a arte em ALTA resolução e procura no índice.
+// Reconhecida + modelo → monstro 3D; reconhecida sem modelo → painel com o nome; não reconhecida → painel "?".
 const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
+let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try {
-    const r = await fetch("cartas-indice.json"); cardIndex = loadCardIndex(await r.json());
-  } catch (e) { cardIndex = null; console.error("índice de cartas", e); }
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.7")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.9")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
-function grabHiRes() {
-  const c = grabHiRes.c || (grabHiRes.c = document.createElement("canvas"));
-  c.width = video.videoWidth; c.height = video.videoHeight;
-  c.getContext("2d", { willReadFrequently: true }).drawImage(video, 0, 0);
-  return cv.imread(c);
+async function identifyZone(k) {
+  if (!track[k].state || !video.videoWidth) return;
+  let bmp;
+  try { bmp = await createImageBitmap(video); } catch (e) { return; }
+  vision.postMessage({ type: "identify", k, bmp }, [bmp]);
 }
-function identifyZone(k) {
-  const st = track[k].state; if (!st || !readZones) return;
-  const s = video.videoWidth / proc.width;
-  // 1) acha a própria carta perto da zona (vista de cima: proporção real mesmo com o celular inclinado)
-  const z = reg.zones[k];
-  let found = null, lo = null;
-  if (lastHg) {
-    lo = grabFrame();
-    try { found = findCardNear(lo, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
-    if (found && Math.hypot((found.gk - z.k) * PITCH_MM[0], (found.gr - z.rr) * PITCH_MM[1]) > 55) found = null;   // longe demais: é de outra zona
-  }
-  // 2) identifica a arte recortando a CARTA (não a casa). Se falhar (ex.: achou a moldura impressa no tapete,
-  //    não a carta), tenta pela casa. Só ancora o monstro na carta achada se foi ELA que deu a identificação.
-  const hi = grabHiRes();
-  const good = (x) => x && x.best && x.best.score >= ID_MIN && x.second.score <= x.best.score / 2;
-  const idBy = (quad) => { try { return identifyCard(cardIndex, hi, quad.map(([x, y]) => [x * s, y * s])); } catch (e) { console.error(e); return null; } };
-  // 1º pela arte recortada na posição fixa dela dentro da carta (bom com a carta pequena no quadro); 2º pela carta inteira
-  const goodArt = (x) => x && x.byArt && x.best.score >= ID_ART_MIN && x.second.score <= x.best.score / 3;
-  let r = null;
-  if (found) {
-    // a medida da carta pode sair inflada (borda, sombra, reflexo): tenta também o tamanho nominal encostado em cada lado
-    for (const c of cardVariants(found)) {
-      let x = null;
-      try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, c, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
-      if (x && (!r || x.best.score > r.best.score)) r = x;
-      if (goodArt(r)) break;
-    }
-    if (!goodArt(r)) r = idBy(cardQuad(lastHg, found, 1.1));
-  }
-  const byCard = goodArt(r) || good(r);
-  if (!byCard) { const r2 = idBy(readZones[k].quad); if (!r || (r2 && r2.best.score > r.best.score)) r = r2; }
-  hi.delete();
-  if (byCard && lo) {
-    if (cards[k]) dropCard(k);
-    cards[k] = { fk: found.gk, fr: found.gr, th: found.th, s: found.s, l: found.l, tpl: cardTemplate(lo, lastHg, found) };
-    AR3D.setAnchor(k, [found.gk, found.gr]);          // o monstro fica em cima da carta, não no centro da casa
-  }
-  if (lo) lo.delete();
-  const ok = byCard || good(r);
-  const id = idState[k] || (idState[k] = { tries: 0 });
-  const pos = PENDULUM.has(k) ? "ATK" : found ? (found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada que a casa
+function onIdentified(m) {
+  const k = m.k, st = track[k] && track[k].state;
+  if (!st) return;                                             // a carta saiu enquanto identificava
+  if (m.error) console.warn("identificação:", m.error);
+  if (m.byCard && m.found) AR3D.setAnchor(k, [m.found.gk, m.found.gr]);   // o monstro fica em cima da carta
+  const id = idState[k] || (idState[k] = { tries: 0 }), r = m;
+  const pos = PENDULUM.has(k) ? "ATK" : m.found ? (m.found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada
   track[k].pos = pos; track[k].posPend = null; track[k].posN = 0;
-  if (ok && PENDULUM.has(k) && !isPendulumCard(r.best.passcode)) {
+  if (m.ok && PENDULUM.has(k) && !isPendulumCard(r.best.passcode)) {
     track[k].card = r.best;
     setStatus(`${r.best.name} na Zona do Pêndulo: não é carta de Pêndulo, nenhum monstro.`, "warn");
-  } else if (ok) {
+  } else if (m.ok) {
     track[k].card = r.best;
     const model = modelForPasscode(r.best.passcode);
     if (model) AR3D.summon(k, model, pos);
@@ -532,36 +491,21 @@ function identifyZone(k) {
   } else {
     const fb = $("model-pick").value;
     if (fb) AR3D.summon(k, fb, pos); else AR3D.summonLabel(k, "?", pos, "carta não reconhecida");
-    setStatus("Não reconheci a carta" + (r && r.best ? ` (melhor palpite: ${r.best.name}, ${r.best.score} pontos)` : "") + ".", "warn");
+    setStatus("Não reconheci a carta" + (r.best ? ` (melhor palpite: ${r.best.name}, ${r.best.score} pontos)` : "") + ".", "warn");
   }
-}
-// A carta perto da zona k no quadro m (ou null se não achou / está longe demais: é de outra zona).
-function findCardAt(m, k) {
-  const z = reg.zones[k];
-  let f = null;
-  try { f = findCardNear(m, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
-  return f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) <= 55 ? f : null;
-}
-// Ataque/defesa pela própria carta (deitada = DEF), ou null se ela não foi achada perto da zona.
-function cardPosition(k) {
-  if (!lastHg || !reg) return null;
-  const lo = grabFrame(), f = findCardAt(lo, k);
-  lo.delete();
-  return f ? (f.def ? "DEF" : "ATK") : null;
 }
 // Zonas onde aparecem monstros: as 5 de Monstro e as 2 do Pêndulo (pontas da fileira de magias).
 const PENDULUM = new Set(["ST_1", "ST_5"]);
 function summonZone(k) { return k.startsWith("MONSTER") || PENDULUM.has(k); }
-function dropCard(k) { const c = cards[k]; if (!c) return; c.tpl.delete(); delete cards[k]; if (window.AR3D) AR3D.setAnchor(k, null); }
+function dropCard(k) { vision.postMessage({ type: "dropCard", k }); if (window.AR3D) AR3D.setAnchor(k, null); }
 function onZoneChange(k, old, now) {
   if (!window.AR3D || !summonZone(k)) return;
   if (!old && now) {
     if (idState[k]) clearTimeout(idState[k].timer);
     idState[k] = { tries: 0 };
-    if (cardIndex) setTimeout(() => identifyZone(k), 0);
-    else if (!PENDULUM.has(k)) { const fb = $("model-pick").value; if (fb) AR3D.summon(k, fb, now); else AR3D.summonLabel(k, "?", now, "índice de cartas não carregado"); }
+    identifyZone(k);
   } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; track[k].pos = null; dropCard(k); AR3D.remove(k); }
-  else if (old && now && !PENDULUM.has(k)) { const p = cardPosition(k) || now; track[k].pos = p; AR3D.setPosition(k, p); }
+  else if (old && now && !PENDULUM.has(k)) cardPosition(k).then((p) => { p = p || now; if (track[k].state) { track[k].pos = p; AR3D.setPosition(k, p); } });
   for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;
 }
 $("btn-attack").addEventListener("click", () => window.AR3D && AR3D.action("Attack"));
@@ -666,11 +610,8 @@ function loop(t) {
     ctx.strokeStyle = "rgba(61,220,132,0.9)"; ctx.beginPath(); o.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.stroke();
   }
   if (!reg || !cvReady) return;
-  if (t - lastProc > 110) {                 // ~9 leituras por segundo
-    const t0 = performance.now(); processFrame(); const dt = performance.now() - t0;
-    fps = 0.8 * fps + 0.2 * (1000 / Math.max(110, t - lastProc)); lastProc = t;
-    if (lost < 3 && (!processFrame.lastMsg || t - processFrame.lastMsg > 1000)) { processFrame.lastMsg = t; setStatus(`Cadastrado · leitura ${dt.toFixed(0)} ms/quadro · ${fps.toFixed(1)} leituras/s${fixedCam ? " · câmera parada" : ""}`, "ok"); }
-  }
+  pumpVision(t);
+  updateShownPose();
   const vm = viewMap();
   for (const [k, z] of Object.entries(curZones)) {
     if (showZones) {
