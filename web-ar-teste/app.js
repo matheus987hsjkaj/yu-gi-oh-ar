@@ -6,8 +6,6 @@ const $ = (id) => document.getElementById(id);
 const video = $("video"), overlay = $("overlay"), ctx = overlay.getContext("2d");
 const proc = document.createElement("canvas"), pctx = proc.getContext("2d", { willReadFrequently: true });
 const PROC_W = 800;                 // resolução de processamento (largura)
-const N_CONFIRM = 3;                // leituras iguais seguidas para confirmar mudança
-const N_CONFIRM_MONSTER = 5;        // monstros: um pouco mais (~0,5 s) para a mão passando não invocar nada
 
 let cvReady = false, camReady = false, showZones = true;
 let reg = null;                     // resultado do cadastro (zonas no quadro do cadastro)
@@ -309,7 +307,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.10.2");
+const vision = new Worker("vision-worker.js?v=1.10.3");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -385,10 +383,12 @@ function onVision(m) {
   for (const [k, key] of Object.entries(m.obs)) {
     const t = track[k], mot = m.mot[k]; t.mot = mot;
     if (key === t.state) { t.pend = null; t.n = 0; continue; }
-    if (mot >= STILL_MAX) { t.pend = null; t.n = 0; continue; }   // algo se mexendo na zona: espera parar
-    if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
-    const need = summonZone(k) ? N_CONFIRM_MONSTER : N_CONFIRM;
-    if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
+    if (key !== t.pend) { t.pend = key; t.n = 0; t.pendT = performance.now(); }
+    if (mot >= STILL_MAX) continue;                             // algo se mexendo na zona: não conta, mas não zera
+    t.n++;
+    // confirma por TEMPO (no celular são só 3–6 leituras/s): 2 leituras paradas e 0,4 s (monstro) / 0,25 s desde a 1ª
+    const need = summonZone(k) ? 400 : 250;
+    if (t.n >= 2 && performance.now() - t.pendT >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
   }
   checkPositions();
   const nowT = performance.now(); fps = 0.8 * fps + 0.2 * (1000 / Math.max(PROC_MS, nowT - (onVision.lastT || nowT - 1000))); onVision.lastT = nowT;
@@ -459,7 +459,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.10.2")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.10.3")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -487,7 +487,7 @@ function onIdentified(m) {
     else AR3D.summonLabel(k, r.best.name, pos, "sem modelo 3D ainda");
     setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");
   } else if (++id.tries < 4) {
-    id.timer = setTimeout(() => identifyZone(k), 250);       // tenta de novo (mão saindo, foco, etc.)
+    id.timer = setTimeout(() => identifyZone(k), 80);       // tenta de novo (mão saindo, foco, etc.)
   } else if (PENDULUM.has(k)) {
     setStatus("Não reconheci a carta da Zona do Pêndulo: nenhum monstro.", "warn");   // sem saber se é Pêndulo, não invoca
   } else if (!m.found) {
