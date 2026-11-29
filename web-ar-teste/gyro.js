@@ -86,7 +86,7 @@ const Gyro = (() => {
   }
   function check() { /* substituída por calibrate() */ }
   function screenDeg() { return (screen.orientation && screen.orientation.angle) || window.orientation || 0; }
-  const stats = { rel: 0, abs: 0, nulos: 0 }; let src = null;
+  const stats = { rel: 0, abs: 0, nulos: 0 }; let src = null, rec = null;
   function start() {
     if (listening || typeof window === "undefined" || typeof DeviceOrientationEvent === "undefined") return;
     listening = true;
@@ -94,6 +94,7 @@ const Gyro = (() => {
     // e usa o 1º que vier com dados (sem misturar: as bases de alpha são diferentes)
     const on = (kind) => (e) => {
       stats[kind]++;
+      if (rec) rec.push([Math.round(performance.now()), kind, e.alpha, e.beta, e.gamma, screenDeg()]);
       if (e.alpha == null || e.beta == null || e.gamma == null) { stats.nulos++; return; }
       if (!src) src = kind; else if (src !== kind) return;
       // relógio da página (mesma base do vídeo); o timeStamp do evento nem sempre está nessa base
@@ -110,6 +111,6 @@ const Gyro = (() => {
 
   // motivo para o status: sem dados do sensor (navegador bloqueou) ou desligado pela conferência
   function why() { return !hist.length ? (stats.rel + stats.abs ? `sensor manda vazio (${stats.rel + stats.abs} eventos, ${stats.nulos} vazios)` : "nenhum evento do sensor") : !enabled ? `calibrando (${samples.length}/10 leituras com movimento${ratio != null ? `, erro ${Math.round(ratio * 100)}% do parado` : ""})` : ""; }
-  return { start, why, calibrate, variant: () => ({ ...cur, ratio }), stats, source: () => src, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
+  return { start, why, calibrate, record: (on) => { const r = rec; rec = on ? [] : null; return r; }, variant: () => ({ ...cur, ratio }), stats, source: () => src, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
 })();
 if (typeof module !== "undefined") module.exports = Gyro;

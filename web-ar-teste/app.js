@@ -125,6 +125,7 @@ function updateButtons() {
   $("btn-reg").disabled = !(cvReady && camReady);
   $("btn-zones").disabled = !reg;
   $("btn-save").disabled = !camReady;
+  $("btn-rec").disabled = !camReady;
   $("btn-vf").disabled = !(cvReady && camReady);
   $("btn-reg").textContent = reg ? "Analisar tapete de novo" : "Analisar tapete";
 }
@@ -278,6 +279,23 @@ $("vf-fix").addEventListener("click", () => {
 function setMenu(open) { $("panel").hidden = !open; $("btn-menu").setAttribute("aria-expanded", String(open)); $("btn-menu").textContent = open ? "✕ Fechar menu" : "☰ Menu"; }
 $("btn-menu").addEventListener("click", () => setMenu($("panel").hidden));
 $("btn-zones").addEventListener("click", () => { showZones = !showZones; $("btn-zones").textContent = "Zonas: " + (showZones ? "ligadas" : "desligadas"); });
+// Gravação de diagnóstico: o que a visão recebeu (quadros de 800 px), o que respondeu, o cadastro e o sensor de
+// orientação, num arquivo .json para reproduzir no PC exatamente o que aconteceu no celular.
+const Diag = { on: false, reg: null, frames: [], ids: [], t0: 0 };
+const diagJpeg = (src, w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(src, 0, 0, w, h); return c.toDataURL("image/jpeg", 0.6); };
+$("btn-rec").addEventListener("click", () => {
+  if (Diag.on) return;
+  Diag.on = true; Diag.frames = []; Diag.ids = []; Diag.t0 = performance.now(); Gyro.record(true);
+  $("btn-rec").textContent = "Gravando… mexa como no jogo";
+  setTimeout(() => {
+    Diag.on = false; const gyro = Gyro.record(false);
+    const data = { v: document.title, ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], fov: applyFov(), pitch: PITCH_MM, reg: Diag.reg, frames: Diag.frames, ids: Diag.ids, gyro, gyroVariant: Gyro.variant(), why: Gyro.why() };
+    const a = document.createElement("a"), d = new Date();
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
+    a.download = `diagnostico-${d.getHours()}h${String(d.getMinutes()).padStart(2, "0")}.json`; a.click();
+    $("btn-rec").textContent = `Gravar diagnóstico (20 s) — salvo (${Diag.frames.length} quadros)`;
+  }, 20000);
+});
 $("btn-save").addEventListener("click", () => {
   const c = document.createElement("canvas"); c.width = video.videoWidth; c.height = video.videoHeight;
   c.getContext("2d").drawImage(video, 0, 0);
@@ -307,7 +325,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.11");
+const vision = new Worker("vision-worker.js?v=1.11.1");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -328,6 +346,7 @@ function sendRegistration(m, r) {
   createImageBitmap(img).then((bmp) => {
     const plain = { H: r.H, sPx: r.sPx, lPx: r.lPx, virtual: !!r.virtual, zones: {} };
     for (const [k, z] of Object.entries(r.zones)) plain.zones[k] = { k: z.k, rr: z.rr, quad: z.quad, center: z.center };
+    try { Diag.reg = { jpg: diagJpeg(bmp, bmp.width, bmp.height), reg: plain, t: performance.now() }; } catch (e) { /* só diagnóstico */ }
     vision.postMessage({ type: "register", bmp, reg: plain, pitch: PITCH_MM }, [bmp]);
     vision.postMessage({ type: "fixedCam", on: fixedCam });
   });
@@ -341,6 +360,7 @@ async function pumpVision(t) {
   // previsão do giroscópio do último quadro enviado até este (ponto de partida do fluxo óptico)
   const Hgyro = lastSentT ? Gyro.between(lastSentT, tf, w, h, applyFov()) : null;
   const states = {}; for (const [k, s] of Object.entries(track)) states[k] = s.state;
+  if (Diag.on) try { Diag.frames.push({ t: Math.round(tf), jpg: diagJpeg(bmp, w, h), Hgyro, states }); } catch (e) { /* só diagnóstico */ }
   vision.postMessage({ type: "frame", id: ++frameSeq, bmp, Hgyro, states, tf }, [bmp]);
   vision.lastT = tf;
 }
@@ -358,6 +378,7 @@ $("btn-fixcam").addEventListener("click", () => {
 let rejected = 0, lastVis = null;
 function onVision(m) {
   const tf = vision.lastT;
+  if (Diag.on && Diag.frames.length) { const f = Diag.frames[Diag.frames.length - 1]; if (!f.res) f.res = { ok: m.ok, H: m.H, held: m.held, flow: m.flow, inliers: m.inliers, rejected: m.rejected, T: m.T, obs: m.obs }; }
   if (!m.ok) {
     lost++;
     if (lost >= 3) setStatus("Perdi o tapete de vista — aponte a câmera de volta para a sua metade.", "warn");
@@ -457,7 +478,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.11")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.11.1")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -468,6 +489,7 @@ async function identifyZone(k) {
   vision.postMessage({ type: "identify", k, bmp }, [bmp]);
 }
 function onIdentified(m) {
+  if (Diag.on) Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found });
   const k = m.k, st = track[k] && track[k].state;
   if (!st) return;                                             // a carta saiu enquanto identificava
   if (m.error) console.warn("identificação:", m.error);

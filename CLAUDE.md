@@ -27,7 +27,8 @@
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
 ## Estado (2026-11-29)
-- `main` = v1.6. `wip-v1.7` = v1.11 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- `main` = v1.6. `wip-v1.7` = v1.11.1 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- v1.11.1: Menu → "Gravar diagnóstico (20 s)" baixa .json com quadros de 800 px (JPEG), respostas do worker, cadastro, ids e eventos do sensor (headless: 192 quadros, ok); rastreio perdido não troca o quadro de partida do fluxo e tenta `refAlign` a cada quadro; ORB a cada 4 quadros perdidos. v1.11 no Poco: 1,7 leituras/s, 256 ms, "parado", grade deslocada, giroscópio 102% (não liga).
 - v1.11 (após teste da v1.10.4 no Poco/Chrome: DEF nunca, grade derivando com o tempo, giroscópio desligado 6×7):
   - Carta achada 1º pela DIFERENÇA com a vista de cima da casa vazia do cadastro (`findCardByDiff`, `refTop`); bordas (`findCardNear`) só como plano B e rejeitando o que já existia no cadastro (`refFrame`): o verso impresso em cada casa do tapete passava por carta em pé. Teste com fotos reais (carta colada): em pé → ATK, deitada → DEF, vazia → nada; foto real 695ffa12 → 4aec2a9f: Big Jaws deitada → DEF.
   - Anti-deriva: a cada 3 leituras, quadro do cadastro entortado para a pose atual + fluxo (`refAlign`). Simulação 400 quadros: erro médio 1,67 → 0,11 px.
@@ -77,6 +78,7 @@
 - Posição ATK/DEF pela forma da casa (`readZone`) erra com carta deitada em perspectiva; usar a carta achada.
 
 ## Próximos passos
+0. Pedir ao usuário o .json de "Gravar diagnóstico" e reproduzir no Node (quadros + `reg`) para achar por que o rastreio se perde no Poco.
 1. Usuário testa v1.8 no Poco: Analisar tapete de perto, carta deitada/girar, modelos via "Carregar meus modelos", Modo óculos. Se ok: merge no `main` e Pages de volta para `main`.
    - Campo fixo de verdade/andar em volta no Poco (sem ARCore): só com rastreio próprio (sem WebXR) ou outro aparelho; Quest 3 (Unity) é o alvo final.
 2. Xyz Remora (43138260): ligada a `xyz_remora` em `modelos-config.js`, mas falta entrar no índice (o commit 22e6769 não incluiu): `python tools/card-data/add_cards.py 43138260` no PC (baixa arte/tipo do YGOPRODeck; o ambiente do Claude não alcança esse site). Script testado só com imagem local (`--img`). Confirmar as cartas deduzidas dos outros 8.

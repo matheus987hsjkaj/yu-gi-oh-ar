@@ -74,7 +74,7 @@ function flowStep(gray, W, H, Hgyro) {
 // Contra a deriva (erros pequenos de quadro a quadro somando): a cada REF_EVERY leituras, o quadro do CADASTRO é
 // entortado para a posição estimada agora e o fluxo óptico mede quanto ainda falta. Mesma perspectiva dos dois
 // lados, então o fluxo acha bem; a correção é absoluta (não acumula).
-let refGray = null;
+let refGray = null, failN = 0;
 const REF_EVERY = 3, REF_MAX_PX = 60;
 function refAlign(gray, Htrack) {
   if (!refGray || reg.virtual) return null;
@@ -95,12 +95,15 @@ function proposeTracking(m, gray, Hgyro) {
   frameN++;
   let t0 = performance.now();
   let r = flowStep(gray, m.cols, m.rows, Hgyro);
-  if (frameN % REF_EVERY === 0 && (r || lastHtrack)) {
-    const a = refAlign(gray, r ? r.H : lastHtrack);
+  // sem fluxo: tenta direto contra o quadro do cadastro (a partir da última pose, movida pelo giroscópio se houver)
+  if ((!r || frameN % REF_EVERY === 0) && (r || lastHtrack)) {
+    const a = refAlign(gray, r ? r.H : Hgyro ? mul3(Hgyro, lastHtrack) : lastHtrack);
     if (a) { r = { H: a.H, inliers: a.inliers, flow: true, pending: null }; T.ref = (T.ref || 0) + 1; }
   }
   T.flow = performance.now() - t0; T.orb = 0; t0 = performance.now();
-  if (!r || frameN % ORB_EVERY === 0) {
+  if (r) failN = 0; else failN++;
+  // ORB é caro no celular: a cada ORB_EVERY quadros, ou a cada 4 enquanto estiver perdido
+  if ((!r && failN % 4 === 1) || frameN % ORB_EVERY === 0) {
     const o = trackFrame(tracker, m);
     if (o && (!r || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) r = o;   // posição absoluta corrige a deriva
     else if (o) acceptKey(tracker, o, false);
@@ -145,7 +148,9 @@ function onFrame(msg) {
   T.zones = performance.now() - t0;
   lastHtrack = prop.r.Htrack; lastHg = mul3(prop.r.H, reg.H);
   if (lastLo) lastLo.delete(); lastLo = m;
-  if (prevGray) prevGray.delete(); prevGray = gray;
+  // Só troca o quadro de partida do fluxo quando a pose dele foi medida. Se a grade ficou "parada" (rastreio falhou),
+  // o quadro novo não combina com a pose antiga e o fluxo seguinte partiria de pontos errados (grade deslocada de vez).
+  if (prop.r.held && !fixedCam) gray.delete(); else { if (prevGray) prevGray.delete(); prevGray = gray; }
   return { ok: true, H: prop.r.H, Hg: lastHg, obs, mot, held: !!prop.r.held, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
 }
 
