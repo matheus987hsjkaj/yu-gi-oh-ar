@@ -1,4 +1,4 @@
-/* Teste de AR na mesa (v1.9: visão em segundo plano + giroscópio)
+/* Teste de AR na mesa (v1.10: visão em segundo plano + giroscópio)
  * Antes (v0.1): câmera ao vivo → cadastro da metade do jogador → ocupação/posição por zona
  * → hologramas provisórios. Câmera parada (suporte). Sem identificação da carta nesta versão. */
 "use strict";
@@ -308,7 +308,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.9");
+const vision = new Worker("vision-worker.js?v=1.10");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -393,7 +393,8 @@ function onVision(m) {
   const nowT = performance.now(); fps = 0.8 * fps + 0.2 * (1000 / Math.max(PROC_MS, nowT - (onVision.lastT || nowT - 1000))); onVision.lastT = nowT;
   if (lost < 3 && (!onVision.lastMsg || nowT - onVision.lastMsg > 1000)) {
     onVision.lastMsg = nowT;
-    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · ${m.flow ? "fluxo" : m.held ? "parado" : "ORB"}${Gyro.active() ? " · giroscópio" : ""}${fixedCam ? " · câmera parada" : ""}`, "ok");
+    const ms = m.T ? Math.round((m.T.track || 0) + (m.T.zones || 0) + (m.T.img || 0)) : 0;
+    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · visão ${ms} ms · ${m.flow ? "fluxo" : m.held ? "parado" : "ORB"} · ${Gyro.active() ? "giroscópio" : "SEM giroscópio (libere sensores de movimento)"}${fixedCam ? " · câmera parada" : ""}`, "ok");
   }
 }
 function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
@@ -457,7 +458,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.9")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.10")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -488,6 +489,9 @@ function onIdentified(m) {
     id.timer = setTimeout(() => identifyZone(k), 250);       // tenta de novo (mão saindo, foco, etc.)
   } else if (PENDULUM.has(k)) {
     setStatus("Não reconheci a carta da Zona do Pêndulo: nenhum monstro.", "warn");   // sem saber se é Pêndulo, não invoca
+  } else if (!m.found) {
+    // a casa "mudou" mas não há nada com forma de carta: reflexo, sombra ou grade fora do lugar. Nada aparece.
+    setStatus(`A casa ${k.replace("MONSTER_", "M")} mudou, mas não achei carta nela (reflexo/sombra?). Ignorando.`, "warn");
   } else {
     const fb = $("model-pick").value;
     if (fb) AR3D.summon(k, fb, pos); else AR3D.summonLabel(k, "?", pos, "carta não reconhecida");

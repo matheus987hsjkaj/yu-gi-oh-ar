@@ -1,5 +1,5 @@
 /* Ajustes visuais por monstro (equivale ao campo "scale" de card_visual no banco planejado — doc fase1/04).
- * size: multiplica o tamanho padrão (maior medida no chão ≈ 1,2× a carta).
+ * size: multiplica o tamanho padrão (maior medida no chão, animado, ≈ comprimento da carta; altura ≤ 9 cm).
  * Valores escolhidos pelo responsável olhando o visualizador (2026-11-27):
  * "o Big Jaws está muito grande e o N.As.H. Knight muito pequeno — inverte os tamanhos".
  * Tamanho aparente antes do ajuste: Big Jaws ≈ 1,8× o do N.As.H. → trocar = ×0,55 e ×1,8. */

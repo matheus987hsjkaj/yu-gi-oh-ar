@@ -26,8 +26,13 @@
 - `python -m http.server 8766` na raiz. Visão em Node: `require('lib/opencv-4.10.0.js')` + `require('mat.js')`.
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
-## Estado (2026-11-28)
-- `main` = v1.6. `wip-v1.7` = v1.9 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+## Estado (2026-11-29)
+- `main` = v1.6. `wip-v1.7` = v1.10 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- v1.10 (após teste da v1.9 no Poco: 2–6 leituras/s, grade entortando ao levantar, monstro grande, "?" em casas vazias, giroscópio inativo):
+  - Fluxo só com cantos/meios das molduras (cantos fortes só se falhar); aceita com ≥ 20 pontos e ≥ 60% concordando; ORB a cada 15. Worker no PC: 26 → 14 ms/quadro; erro na simulação 1,5 px (antes 0,5).
+  - Tamanho: metros por casa = `PITCH_MM` medido; caixa do monstro animado (6 momentos do Idle); pé = 1,0 carta, altura ≤ 9 cm. Drake Shark: 5,5 × 5,8 × 8,6 cm (headless).
+  - Casa mudou sem carta achada → não invoca (sem "?").
+  - Status: tempo da visão e "SEM giroscópio".
 - v1.9 (campo mais fixo e sem travar, sem ARCore):
   - `vision-worker.js`: toda a visão (rastreio, casas, identificação, ATK/DEF) num Web Worker (OpenCV próprio); `app.js` manda `ImageBitmap` (800 px; alta resolução só para identificar) e recebe resultados. Medido (headless, 40 s): visão na linha da tela 14,8 s → 0,4 s; maior parada 125 → 18 ms.
   - Rastreio: `flowTrack` (Lucas-Kanade, cantos/meios das casas + `goodCorners`, ida e volta ≤ 1 px, RANSAC) desde o último quadro aceito, com a previsão do giroscópio; ORB a cada 10 quadros (ou se o fluxo falhar) corrige a deriva; guarda de deformação e cartas como antes. Simulação com a foto real girando até 8°: erro médio 0,5 px, pior 0,7 px, 27 ms/quadro.
@@ -46,7 +51,7 @@
 - Testes da v1.7 (fora do celular): cadastro em 9 vistas simuladas (60–27 cm, de lado, girado) + 2 fotos reais do tapete do usuário (inclinadas, Campo/Cemitério cortados): todos certos. Chrome headless com a foto real como câmera: cadastro 2,5 s, carta deitada na M3 → DEF → Abyss_Shark em Defense_Idle; Zona do Pêndulo: carta desconhecida e magia não invocam, Pêndulo invoca (reconhecimento simulado).
 - Foto real do usuário (carta deitada Drake Shark na M3, 1920×1080): v1.6 não achava a carta (escala) e a casa dizia ATK; v1.7 acha (59 × 86 mm, def), reconhece pela arte (17 pontos) e o drake_shark_v1 fica em Defense_Idle (Chrome headless, foto como câmera).
 - v1.7.3 (Chrome headless, foto real e versões giradas no plano do tapete): deitada p/ esquerda → DEF; em pé → ATK; deitada p/ direita → DEF; em pé → ATK; entrar já deitada p/ direita → reconhecida e DEF. As imagens giradas são reamostradas (piores que uma foto real).
-- Não testado no celular: v1.4 a v1.9 (o usuário testou a v1.8 no Poco: melhorou de perto; animações travavam às vezes; campo ainda mexia ao mover o celular).
+- Não testado no celular: v1.4 a v1.10 (v1.9 testada pelo usuário: ver v1.10) (o usuário testou a v1.8 no Poco: melhorou de perto; animações travavam às vezes; campo ainda mexia ao mover o celular).
 
 ## Erros a não repetir
 - Visão no laço de desenho trava as animações: manter no worker.

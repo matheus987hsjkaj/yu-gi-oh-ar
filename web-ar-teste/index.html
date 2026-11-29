@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.9)</title>
+<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.10)</title>
 <style>
   :root { color-scheme: dark; --bg:#05080c; --fg:#e8eef5; --muted:#93a3b3; --you:#36c2ff; --ok:#3ddc84; --warn:#f2c14e; --bad:#ff5a6e; }
   * { box-sizing: border-box; }
@@ -120,13 +120,13 @@
   </div>
 </div>
 
-<script src="mat.js?v=1.9"></script>
-<script src="gyro.js?v=1.9"></script>
-<script src="app.js?v=1.9"></script>
+<script src="mat.js?v=1.10"></script>
+<script src="gyro.js?v=1.10"></script>
+<script src="app.js?v=1.10"></script>
 <script src="lib/opencv-4.10.0.js" async onload="onOpenCvLoaded()"></script>
 <script type="module">
-  import * as AR3D from "./ar3d.js?v=1.9";
-  import { modelForPasscode } from "./modelos-config.js?v=1.9";
+  import * as AR3D from "./ar3d.js?v=1.10";
+  import { modelForPasscode } from "./modelos-config.js?v=1.10";
   window.AR3D = AR3D; window.modelForPasscode = modelForPasscode;
   AR3D.init(document.getElementById("three"));
   const sel = document.getElementById("model-pick");

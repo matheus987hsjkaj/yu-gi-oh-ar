@@ -13,7 +13,7 @@ import { sizeOf, canonicalId } from "./modelos-config.js?v=1.9";
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
 // A maior medida no chão vira ~1,2× o comprimento da carta (86 mm) e a altura fica limitada.
-const CARD_L_M = 0.086, BASE_FOOT = 1.2, MAX_H_M = 0.10;
+const CARD_L_M = 0.086, BASE_FOOT = 1.0, MAX_H_M = 0.09;   // pé ≈ comprimento da carta; altura até 9 cm
 let sizeFactor = parseFloat(new URLSearchParams(location.search).get("tam") || "1");
 const params = new URLSearchParams(location.search);
 let HFOV = parseFloat(params.get("fov") || "68");
@@ -86,7 +86,10 @@ export function setGrid(reg, frameW, frameH) {
   // tamanho de uma "casa" (passo da grade) em metros, pela razão zona/passo medida na imagem (fixo após o cadastro)
   const pitchX = Math.hypot(...sub(at(4, 0.5), at(2, 0.5))) / 2;
   const pitchZ = Math.hypot(...sub(at(3, 1), at(3, 0)));
-  const pxM = ZONE_W_M * pitchX / reg.sPx, pzM = ZONE_H_M * pitchZ / reg.lPx;
+  // metros por casa: o passo medido no cadastro (mat.js, PITCH_MM: tapete real) — antes vinha de uma moldura
+  // suposta de 62 × 89 mm, que no tapete do responsável (moldura ~55 × 79) deixava tudo ~13% maior
+  const pm = typeof PITCH_MM !== "undefined" && !reg.virtual ? PITCH_MM : null;
+  const pxM = pm ? pm[0] / 1000 : ZONE_W_M * pitchX / reg.sPx, pzM = pm ? pm[1] / 1000 : ZONE_H_M * pitchZ / reg.lPx;
   const zones = {};
   for (const [key, z] of Object.entries(reg.zones)) zones[key] = { x: (z.k - 3) * pxM, z: (z.rr - 0.5) * pzM, k: z.k, rr: z.rr };
   // mundo (X, Z) em metros -> grade: k = X/pxM + 3 ; rr = Z/pzM + 0.5
@@ -166,11 +169,11 @@ export async function summon(key, modelId, position) {
   try { gltf = await preload(modelId); } catch (e) { return; }
   if (live[key] !== slot) return;                                           // foi removido enquanto carregava
   const obj = cloneSkinned(gltf.scene);
-  slot.baseScale = fitScale(gltf.scene) * sizeOf(modelId);
-  obj.scale.setScalar(slot.baseScale * sizeFactor);
   slot.obj = obj; slot.root.add(obj);
   slot.mixer = new THREE.AnimationMixer(obj); slot.actions = {};
   for (const c of gltf.animations) slot.actions[c.name] = slot.mixer.clipAction(c);
+  slot.baseScale = fitScale(gltf, obj, slot.mixer, slot.actions, modelId) * sizeOf(modelId);
+  obj.scale.setScalar(slot.baseScale * sizeFactor);
   slot.mixer.addEventListener("finished", (e) => {
     const n = e.action.getClip().name;
     if (n === "Destroy") { slot.root.removeFromParent(); if (live[key] === slot) delete live[key]; return; }
@@ -263,12 +266,24 @@ export function activeClip(key) { const s = live[key]; return s && s.active ? s.
 
 export function liveCount() { return Object.keys(live).length; }
 
-function fitScale(model) {
-  if (model.userData.fitScale) return model.userData.fitScale;
-  const size = new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3());
+// Tamanho do monstro EM MOVIMENTO: a caixa do modelo parado (pose de repouso) não inclui asas abertas etc.
+// Junta a caixa exata (ossos aplicados) de 6 momentos do Idle. Uma vez por modelo.
+function fitScale(gltf, obj, mixer, actions, id) {
+  if (gltf.userData.fitScale) return gltf.userData.fitScale;
+  const parent = obj.parent; obj.removeFromParent(); obj.position.set(0, 0, 0); obj.rotation.set(0, 0, 0); obj.scale.setScalar(1);
+  const box = new THREE.Box3(), tmp = new THREE.Box3(), a = actions.Idle || actions.Defense_Idle;
+  if (a) {
+    a.reset().play();
+    const d = a.getClip().duration || 1;
+    for (let i = 0; i < 6; i++) { mixer.setTime((d * i) / 6); obj.updateMatrixWorld(true); tmp.setFromObject(obj, true); box.union(tmp); }
+    a.stop(); mixer.setTime(0);
+  } else { obj.updateMatrixWorld(true); box.setFromObject(obj, true); }
+  if (parent) parent.add(obj);
+  const size = box.getSize(new THREE.Vector3());
   const foot = Math.max(size.x, size.z, 1e-3), hgt = Math.max(size.y, 1e-3);
   const s = Math.min((CARD_L_M * BASE_FOOT) / foot, MAX_H_M / hgt);
-  model.userData.fitScale = s;
+  console.log(`tamanho de ${id}: ${(size.x * s * 100).toFixed(1)} × ${(size.y * s * 100).toFixed(1)} × ${(size.z * s * 100).toFixed(1)} cm (animado)`);
+  gltf.userData.fitScale = s;
   return s;
 }
 

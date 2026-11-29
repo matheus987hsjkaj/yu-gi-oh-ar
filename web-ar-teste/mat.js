@@ -542,7 +542,8 @@ function flowTrack(prevGray, gray, p0, p1init) {
   let inl = 0; for (let i = 0; i < mask.rows; i++) inl += mask.data[i] ? 1 : 0;
   const H = Hm.empty() ? null : Array.from(Hm.data64F);
   [S, Dm, mask, Hm].forEach((x) => x.delete());
-  return H && inl >= 12 ? { H, inliers: inl, used: m } : null;
+  // grade torta aceita é pior que nenhuma: exige muitos pontos concordando (≥ 20 e ≥ 60% dos que sobraram)
+  return H && inl >= 20 && inl >= 0.6 * m ? { H, inliers: inl, used: m } : null;
 }
 /** Cantos fortes (cinza) dentro de um polígono (pixels), para o fluxo óptico. */
 function goodCorners(gray, poly, max) {

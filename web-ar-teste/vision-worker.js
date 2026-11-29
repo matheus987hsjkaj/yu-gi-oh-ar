@@ -12,7 +12,7 @@
 importScripts("lib/opencv-4.10.0.js", "mat.js?v=1.9");
 
 const WEAK_INLIERS = 40, HOLD_PX = 4, DEFORM_MAX = 0.15, DEFORM_CONFIRM = 5, MAX_SIMULTANEOUS = 6;
-const ORB_EVERY = 10, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5;
+const ORB_EVERY = 15, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5;
 const ID_MIN = 12, ID_ART_MIN = 10;
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
@@ -58,11 +58,16 @@ function buildRegPts() {
 function flowStep(gray, W, H, Hgyro) {
   if (!prevGray || !lastHtrack) return null;
   const inside = (p) => p[0] > 4 && p[1] > 4 && p[0] < W - 4 && p[1] < H - 4;
-  const field = refCorners().map((p) => apH(lastHtrack, p));
+  // 1º só os cantos/meios das molduras (rápido, ~metade do tempo); se não der (campo virtual sem molduras, muita
+  // coisa coberta), junta cantos fortes do tapete
+  const run = (p0) => flowTrack(prevGray, gray, p0, Hgyro ? p0.map((p) => apH(Hgyro, p)) : null);
   let p0 = regPts.map((p) => apH(lastHtrack, p)).filter(inside);
-  try { p0 = p0.concat(goodCorners(prevGray, field, 120).filter(inside)); } catch (e) { /* campo fora da tela */ }
-  const p1 = Hgyro ? p0.map((p) => apH(Hgyro, p)) : null;
-  const f = flowTrack(prevGray, gray, p0, p1);
+  let f = reg.virtual ? null : run(p0);
+  if (!f) {
+    const field = refCorners().map((p) => apH(lastHtrack, p));
+    try { p0 = p0.concat(goodCorners(prevGray, field, 80).filter(inside)); } catch (e) { /* campo fora da tela */ }
+    f = run(p0);
+  }
   if (!f) return null;
   return { H: mul3(f.H, lastHtrack), inliers: f.inliers, flow: true, pending: null };
 }
@@ -72,11 +77,14 @@ function proposeTracking(m, gray, Hgyro) {
     return { r: { H: corrected(Ht), Htrack: Ht, inliers: 0, held: true, pending: null } };
   }
   frameN++;
+  let t0 = performance.now();
   let r = flowStep(gray, m.cols, m.rows, Hgyro);
+  T.flow = performance.now() - t0; T.orb = 0; t0 = performance.now();
   if (!r || frameN % ORB_EVERY === 0) {
     const o = trackFrame(tracker, m);
     if (o && (!r || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) r = o;   // posição absoluta corrige a deriva
     else if (o) acceptKey(tracker, o, false);
+    T.orb = performance.now() - t0;
   }
   if (r && lastHtrack && !r.flow && r.inliers < WEAK_INLIERS && cornerMove(r.H, lastHtrack) < HOLD_PX) { acceptKey(tracker, r, false); r = null; }
   if (r && lastHtrack && !deformOk(r.H)) { acceptKey(tracker, r, false); r = null; }
@@ -97,9 +105,13 @@ function proposeTracking(m, gray, Hgyro) {
 }
 
 // ---------------------------------------------------------------- quadro
+const T = {};                       // tempos da última leitura (ms), para o status
 function onFrame(msg) {
+  let t0 = performance.now();
   const m = bitmapToMat(msg.bmp), gray = new cv.Mat(); cv.cvtColor(m, gray, cv.COLOR_RGBA2GRAY);
+  T.img = performance.now() - t0; t0 = performance.now();
   const prop = proposeTracking(m, gray, msg.Hgyro);
+  T.track = performance.now() - t0; t0 = performance.now();
   if (!prop) { m.delete(); gray.delete(); return { ok: false }; }
   const zones = zonesFor(prop.r.H), obs = {}, mot = {}, patches = {};
   for (const [k, z] of Object.entries(zones)) {
@@ -110,10 +122,11 @@ function onFrame(msg) {
   if (changing > MAX_SIMULTANEOUS) { acceptKey(tracker, prop.r, false); m.delete(); gray.delete(); return { ok: true, rejected: true }; }
   acceptKey(tracker, prop.r, true);
   for (const k of Object.keys(obs)) { mot[k] = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k]; }
+  T.zones = performance.now() - t0;
   lastHtrack = prop.r.Htrack; lastHg = mul3(prop.r.H, reg.H);
   if (lastLo) lastLo.delete(); lastLo = m;
   if (prevGray) prevGray.delete(); prevGray = gray;
-  return { ok: true, H: prop.r.H, Hg: lastHg, obs, mot, held: !!prop.r.held, flow: !!prop.r.flow, inliers: prop.r.inliers };
+  return { ok: true, H: prop.r.H, Hg: lastHg, obs, mot, held: !!prop.r.held, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
 }
 
 // ---------------------------------------------------------------- cartas
