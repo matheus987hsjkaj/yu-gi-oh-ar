@@ -624,6 +624,42 @@ function identifyCard(idx, rgbaHi, quad) {
   return { best, second, ranking };
 }
 
+// Identificação pela ARTE recortada da carta já achada (cantos da carta: TL, TR, BR, BL). A arte fica numa posição
+// fixa dentro da carta; recortada direto para 320×320 ela fica na MESMA escala e posição das artes do índice, então
+// só contam correspondências que caem quase no mesmo ponto (< 25 px). Funciona com a carta pequena no quadro (celular
+// longe), em que o recorte da carta inteira dá poucos pontos e o RANSAC monta artes tortas. Testa 0° e 180°
+// (a carta pode estar de cabeça para baixo; deitada ou em pé já vem resolvido pelos eixos da carta).
+const ART_BOX = [0.12, 0.18, 0.88, 0.73];       // arte dentro da carta (frações), medido numa foto real
+function identifyCardArt(idx, rgbaHi, card) {
+  const Hc = (() => { const a = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, 1, 0, 1, 1, 0, 1]), b = cv.matFromArray(4, 1, cv.CV_32FC2, card.flat()); const m = cv.getPerspectiveTransform(a, b); const h = Array.from(m.data64F); a.delete(); b.delete(); m.delete(); return h; })();
+  const score = new Map();
+  for (const rot of [0, 1]) {
+    // de cabeça para baixo: a caixa da arte vira junto (ela não fica no meio da carta na vertical)
+    const [u0, v0, u1, v1] = rot ? [1 - ART_BOX[2], 1 - ART_BOX[3], 1 - ART_BOX[0], 1 - ART_BOX[1]] : ART_BOX;
+    let q = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => applyH(Hc, u, v));
+    if (rot) q = [q[2], q[3], q[0], q[1]];
+    const src = cv.matFromArray(4, 1, cv.CV_32FC2, q.flat()), dst = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, 320, 0, 320, 320, 0, 320]);
+    const M = cv.getPerspectiveTransform(src, dst), art = new cv.Mat(), g = new cv.Mat();
+    cv.warpPerspective(rgbaHi, art, M, new cv.Size(320, 320), cv.INTER_LINEAR); cv.cvtColor(art, g, cv.COLOR_RGBA2GRAY);
+    const kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
+    idx.orb.detectAndCompute(g, none, kp, des);
+    if (des.rows >= 10) for (const m of lshMatch(idx.lsh, des.data, des.rows)) {
+      if (m.trainIdx < 0 || m.distance >= 60) continue;
+      const p = idx.pts[m.trainIdx], k = kp.get(m.queryIdx).pt;
+      if (Math.hypot(p[0] - k.x, p[1] - k.y) >= 25) continue;
+      const ci = idx.owner[m.trainIdx], key = ci + ":" + rot;
+      score.set(key, (score.get(key) || 0) + 1);
+    }
+    [src, dst, M, art, g, kp, des, none].forEach((x) => x.delete());
+  }
+  const best = new Map();                         // por carta: a melhor das 2 orientações
+  for (const [key, n] of score) { const ci = Number(key.split(":")[0]); if (n > (best.get(ci) || 0)) best.set(ci, n); }
+  const ranking = [...best.entries()].map(([ci, n]) => ({ passcode: idx.cards[ci].passcode, name: idx.cards[ci].name, score: n })).sort((a, b) => b.score - a.score);
+  if (!ranking.length) ranking.push({ passcode: null, name: "—", score: 0 });
+  const b0 = ranking[0], second = ranking.find((r) => r.passcode !== b0.passcode) || { name: "—", score: 0 };
+  return { best: b0, second, ranking, byArt: true };
+}
+
 // ---------------------------------------------------------------- campo a partir de uma homografia conhecida
 // Usado pelo CAMPO VIRTUAL: a grade (coluna k, fileira rr) -> imagem vem da posição que o jogador ajustou.
 // Medidas padrão de um campo: zona 62 × 89 mm (carta com sleeve), passo 72 × 102 mm.
@@ -643,7 +679,20 @@ function registerFromH(H) {
 // ---------------------------------------------------------------- carta como âncora
 // A mesa é "achatada" (vista de cima, em mm) a partir da homografia grade->imagem. Assim a carta volta a ter
 // a proporção real (59 × 86) mesmo com o celular bem inclinado, e pode ser achada e seguida com precisão.
-const PITCH_MM = [72, 102];
+let PITCH_MM = [72, 102];          // passo das casas em mm; o cadastro do tapete mede o real (setPitchMM)
+// Retângulo que o cadastro detecta em cada casa do tapete do responsável: ~55 × 79 mm (medido em 2026-11-28 usando
+// uma carta deitada de 59 × 86 mm como régua). Com ele, a razão moldura/passo do cadastro dá o passo real em mm
+// (~80 × 90 mm nesse tapete; um campo padrão tem 72 × 102).
+const FRAME_MM = [55, 79];
+/** Passo das casas em mm a partir de um cadastro (virtual: medidas padrão). */
+function fieldPitchMM(reg) {
+  if (!reg || reg.virtual) return [72, 102];
+  const at = (k, rr) => applyH(reg.H, k, rr);
+  const pX = Math.hypot(...[0, 1].map((i) => at(4, 0.5)[i] - at(2, 0.5)[i])) / 2, pZ = Math.hypot(...[0, 1].map((i) => at(3, 1)[i] - at(3, 0)[i]));
+  const px = FRAME_MM[0] / (reg.sPx / pX), pz = FRAME_MM[1] / (reg.lPx / pZ);
+  return px > 60 && px < 130 && pz > 85 && pz < 160 ? [px, pz] : [72, 102];
+}
+function setPitchMM(p) { PITCH_MM = p; }
 /** Vista de cima ao redor do ponto (gk, gr) da grade. ppm = pixels por mm. */
 function rectify(rgba, Hg, gk, gr, halfK, halfR, ppm) {
   const W = Math.round(2 * halfK * PITCH_MM[0] * ppm), H = Math.round(2 * halfR * PITCH_MM[1] * ppm);
@@ -658,7 +707,8 @@ function rectify(rgba, Hg, gk, gr, halfK, halfR, ppm) {
 function findCardNear(rgba, Hg, gk, gr) {
   const ppm = 2, R = rectify(rgba, Hg, gk, gr, 1.1, 0.8, ppm);
   const c = findCandidates(R.img, 0.05, 0.5); R.img.delete();
-  const ok = c.filter(([, , s, l]) => s / ppm > 50 && s / ppm < 67 && l / ppm > 76 && l / ppm < 95);   // carta 59 × 86; a moldura impressa no tapete mede mais (~69 × 100)
+  // carta 59 × 86 mm. A moldura impressa da casa (~55 × 79) tem quase a mesma proporção: separa pela área (carta ≈ 5100 mm²)
+  const ok = c.filter(([, , s, l]) => s / ppm > 52 && s / ppm < 67 && l / ppm > 79 && l / ppm < 95 && (s / ppm) * (l / ppm) > 4700);
   // agrupa candidatos iguais (vários limiares acham a mesma carta) e escolhe o grupo mais forte e mais central
   const groups = [];
   for (const r of ok) {
@@ -783,4 +833,4 @@ function quadDeform(qa, qb) {
   return Math.max(Math.abs(aa / ab - 1), Math.abs(ratio(qa) / ratio(qb) - 1));
 }
 
-if (typeof module !== "undefined") module.exports = { registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+if (typeof module !== "undefined") module.exports = { identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

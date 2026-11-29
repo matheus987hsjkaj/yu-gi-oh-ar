@@ -143,7 +143,9 @@ function grabFrame() {
 // Aplica um cadastro (automático ou marcado à mão) usando o quadro m.
 function applyRegistration(m, r, dt) {
   for (const k in lastPatch) delete lastPatch[k];
-  reg = r; empty = {}; curZones = r.zones; Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
+  reg = r; empty = {}; curZones = r.zones;
+  setPitchMM(fieldPitchMM(r));                 // tamanho real das casas (o tapete do responsável é maior que o padrão)
+  console.log("passo das casas (mm):", PITCH_MM.map(Math.round).join(" × ")); Hcur = [1, 0, 0, 0, 1, 0, 0, 0, 1]; lost = 0; smoothPts = null;
   for (const k of Object.keys(cards)) dropCard(k); gOff = [0, 0]; lastHg = null; lastHtrack = [1, 0, 0, 0, 1, 0, 0, 0, 1]; deformRun = null;
   for (const [k, z] of Object.entries(r.zones)) { empty[k] = zonePatch(m, z.quad); track[k] = { state: null, pend: null, n: 0 }; }
   if (tracker) freeTracker(tracker);
@@ -427,6 +429,7 @@ let lastFrameForId = null;
 // reconhecida sem modelo → painel com o nome; não reconhecida → painel "?".
 let cardIndex = null;
 const ID_MIN = 12;                  // pontos mínimos (medido: carta 22–31, zona vazia 0–8)
+const ID_ART_MIN = 8;               // pela arte recortada: carta real 17 pontos, casa vazia até 4 (foto real, 2026-11-28)
 const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 async function loadIndex() {
@@ -452,15 +455,21 @@ function identifyZone(k) {
   if (lastHg) {
     lo = grabFrame();
     try { found = findCardNear(lo, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
-    if (found && Math.hypot((found.gk - z.k) * 72, (found.gr - z.rr) * 102) > 55) found = null;   // longe demais: é de outra zona
+    if (found && Math.hypot((found.gk - z.k) * PITCH_MM[0], (found.gr - z.rr) * PITCH_MM[1]) > 55) found = null;   // longe demais: é de outra zona
   }
   // 2) identifica a arte recortando a CARTA (não a casa). Se falhar (ex.: achou a moldura impressa no tapete,
   //    não a carta), tenta pela casa. Só ancora o monstro na carta achada se foi ELA que deu a identificação.
   const hi = grabHiRes();
   const good = (x) => x && x.best && x.best.score >= ID_MIN && x.second.score <= x.best.score / 2;
   const idBy = (quad) => { try { return identifyCard(cardIndex, hi, quad.map(([x, y]) => [x * s, y * s])); } catch (e) { console.error(e); return null; } };
-  let r = found ? idBy(cardQuad(lastHg, found, 1.1)) : null;
-  const byCard = good(r);
+  // 1º pela arte recortada na posição fixa dela dentro da carta (bom com a carta pequena no quadro); 2º pela carta inteira
+  const goodArt = (x) => x && x.byArt && x.best.score >= ID_ART_MIN && x.second.score <= x.best.score / 3;
+  let r = null;
+  if (found) {
+    try { r = identifyCardArt(cardIndex, hi, cardQuad(lastHg, found, 1.0).map(([x, y]) => [x * s, y * s])); } catch (e) { console.error(e); }
+    if (!goodArt(r)) r = idBy(cardQuad(lastHg, found, 1.1));
+  }
+  const byCard = goodArt(r) || good(r);
   if (!byCard) { const r2 = idBy(readZones[k].quad); if (!r || (r2 && r2.best.score > r.best.score)) r = r2; }
   hi.delete();
   if (byCard && lo) {
@@ -469,7 +478,7 @@ function identifyZone(k) {
     AR3D.setAnchor(k, [found.gk, found.gr]);          // o monstro fica em cima da carta, não no centro da casa
   }
   if (lo) lo.delete();
-  const ok = r && r.best && r.best.score >= ID_MIN && r.second.score <= r.best.score / 2;
+  const ok = byCard || good(r);
   const id = idState[k] || (idState[k] = { tries: 0 });
   const pos = PENDULUM.has(k) ? "ATK" : found ? (found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada que a casa
   if (ok && PENDULUM.has(k) && !isPendulumCard(r.best.passcode)) {
@@ -498,7 +507,7 @@ function cardPosition(k) {
   let f = null;
   try { f = findCardNear(lo, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
   lo.delete();
-  if (!f || Math.hypot((f.gk - z.k) * 72, (f.gr - z.rr) * 102) > 55) return null;
+  if (!f || Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) return null;
   return f.def ? "DEF" : "ATK";
 }
 // Zonas onde aparecem monstros: as 5 de Monstro e as 2 do Pêndulo (pontas da fileira de magias).

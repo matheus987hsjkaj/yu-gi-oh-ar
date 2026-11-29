@@ -31,10 +31,13 @@
 - v1.7 no disco, sem commit:
   - "Analisar tapete" com celular baixo/perto: `registerAuto` endireita o quadro pela inclinação (`tiltRectifier`, K·R·K⁻¹; sensor + 90/62/52/44/37°) antes de `registerNearHalf`; casas fora da imagem só desempatam a coluna; empate → `monsterSpread` (as 5 Zonas de Monstro têm a mesma cor).
   - Zonas do Pêndulo (ST_1/ST_5): só carta de Pêndulo invoca (sempre ATK); magia/armadilha ou carta não reconhecida ali não invoca nada. Tipo vem de `cartas-tipos.json` (gerado por `tools/card-data/build_card_types.py` a partir de `data/decks` + `data/cards/initial_set.json`). Deck Shark atual não tem Pêndulo.
+  - Escala real das casas: `fieldPitchMM` (moldura detectada ≈ 55 × 79 mm no tapete do responsável → passo ≈ 80 × 90 mm; virtual = 72 × 102) → `setPitchMM`. Antes era fixo 72 × 102 e a carta deitada era descartada por tamanho.
+  - Identificação 1º pela arte recortada na posição fixa dentro da carta (`identifyCardArt`, `ART_BOX`, 0°/180°, aceita ≥ 8 pontos e 3× o 2º; casa vazia dá até 4); depois pela carta inteira; depois pela casa.
   - Câmera parada (`fixedCam`), guarda de deformação (`quadDeform` > 15%), `findCardNear` → `def`, posição pela carta (`cardPosition`).
   - AnimationMixer Summon → Defense → Defense_Idle; saída por crossfade para Idle; sem Defense → gira 90°.
   - `modelos-config.js`: 8 modelos animados novos com passcode (do `cartas-indice.json`, carta deduzida pelo nome do arquivo); `canonicalId` ignora `_vN`/` vN`. Scripts com `?v=1.7` (cache do celular).
 - Testes da v1.7 (fora do celular): cadastro em 9 vistas simuladas (60–27 cm, de lado, girado) + 2 fotos reais do tapete do usuário (inclinadas, Campo/Cemitério cortados): todos certos. Chrome headless com a foto real como câmera: cadastro 2,5 s, carta deitada na M3 → DEF → Abyss_Shark em Defense_Idle; Zona do Pêndulo: carta desconhecida e magia não invocam, Pêndulo invoca (reconhecimento simulado).
+- Foto real do usuário (carta deitada Drake Shark na M3, 1920×1080): v1.6 não achava a carta (escala) e a casa dizia ATK; v1.7 acha (59 × 86 mm, def), reconhece pela arte (17 pontos) e o drake_shark_v1 fica em Defense_Idle (Chrome headless, foto como câmera).
 - Não testado no celular: v1.4 a v1.7.
 
 ## Erros a não repetir
@@ -47,8 +50,10 @@
 - Foto perto com reflexo: "Analisar tapete" falha; saturação e ORB no tapete aprendido não resolveram.
 - Cadastro do tapete com celular inclinado: casas achatadas na imagem (proporção e direção erradas); sempre endireitar pela inclinação antes de procurar casas.
 - Penalizar casas fora da imagem desloca a grade 1 coluna quando o campo não cabe na tela.
+- Medidas em mm fixas (72 × 102) erram em tapete maior: medir o passo pelo cadastro.
+- Posição ATK/DEF pela forma da casa (`readZone`) erra com carta deitada em perspectiva; usar a carta achada.
 
 ## Próximos passos
 1. Commit em `wip-v1.7` e push; Pages já aponta para `wip-v1.7`. Usuário testa no Poco: Analisar tapete de perto, carta deitada, modelos via "Carregar meus modelos". Se ok: merge no `main` e Pages de volta para `main`.
-2. `xyz_remora_v1.glb`: nenhuma carta "Remora" no `cartas-indice.json` (perguntar qual carta). Confirmar as cartas deduzidas dos outros 8.
+2. `xyz_remora_v1.glb`: a carta não está no `cartas-indice.json` (precisa do passcode/arte para entrar no índice). Confirmar as cartas deduzidas dos outros 8.
 3. Depois: Zonas de Monstro Extra; PV na página; ataque com alvo; magias/armadilhas; sincronizar 2 celulares.
