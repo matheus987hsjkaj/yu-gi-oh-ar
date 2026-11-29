@@ -81,6 +81,8 @@ const Gyro = (() => {
     if (errGyro < errStill) good++; else bad++;
     if (good + bad >= 12 && bad > good) { enabled = false; console.warn("giroscópio desligado: previsões piores que a câmera", good, bad); }
   }
-  return { start, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
+  // motivo para o status: sem dados do sensor (navegador bloqueou) ou desligado pela conferência
+  function why() { return !hist.length ? "sem dados do sensor (libere sensores de movimento)" : !enabled ? `desligado: previu pior que a câmera (${good} certas, ${bad} erradas)` : ""; }
+  return { start, why, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
 })();
 if (typeof module !== "undefined") module.exports = Gyro;

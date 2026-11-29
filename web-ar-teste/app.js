@@ -30,7 +30,7 @@ window.onOpenCvLoaded = async function () {
     else if (!cv.Mat) await new Promise((r) => (cv.onRuntimeInitialized = r));
     cvReady = true;
     loadIndex();
-    setStatus(camReady ? "Pronto. Com a sua metade vazia, toque em Cadastrar." : "Visão computacional pronta. Abra a câmera.", "ok");
+    setStatus(camReady ? "Pronto. Com a sua metade vazia, toque em Analisar tapete." + (Gyro.why() ? " Giroscópio: " + Gyro.why() : " Giroscópio ok.") : "Visão computacional pronta. Abra a câmera.", "ok");
     updateButtons();
   } catch (e) { setStatus("Erro ao iniciar a visão computacional: " + e.message, "bad"); }
 };
@@ -97,7 +97,8 @@ $("btn-start").addEventListener("click", async () => {
     try { if ("wakeLock" in navigator) await navigator.wakeLock.request("screen"); } catch (e) {}
     Gyro.start(); watchVideoFrames();                         // giroscópio e horário de cada quadro do vídeo
     startTiltSensor();                                       // a inclinação ajuda o "Analisar tapete" com o celular baixo
-    setStatus(cvReady ? "Pronto. Com a sua metade vazia, toque em Cadastrar." : "Câmera ok. Aguardando a visão computacional…", cvReady ? "ok" : "warn");
+    setStatus(cvReady ? "Pronto. Com a sua metade vazia, toque em Analisar tapete." : "Câmera ok. Aguardando a visão computacional…", cvReady ? "ok" : "warn");
+    setTimeout(() => { if (cvReady && !reg) setStatus("Pronto. Com a sua metade vazia, toque em Analisar tapete. Giroscópio: " + (Gyro.why() || "ok"), Gyro.why() ? "warn" : "ok"); }, 1500);
     updateButtons();
     if (!loopStarted) { loopStarted = true; requestAnimationFrame(loop); }
   } catch (e) {
@@ -308,7 +309,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.10");
+const vision = new Worker("vision-worker.js?v=1.10.1");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -394,7 +395,7 @@ function onVision(m) {
   if (lost < 3 && (!onVision.lastMsg || nowT - onVision.lastMsg > 1000)) {
     onVision.lastMsg = nowT;
     const ms = m.T ? Math.round((m.T.track || 0) + (m.T.zones || 0) + (m.T.img || 0)) : 0;
-    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · visão ${ms} ms · ${m.flow ? "fluxo" : m.held ? "parado" : "ORB"} · ${Gyro.active() ? "giroscópio" : "SEM giroscópio (libere sensores de movimento)"}${fixedCam ? " · câmera parada" : ""}`, "ok");
+    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · visão ${ms} ms · ${m.flow ? "fluxo" : m.held ? "parado" : "ORB"} · ${Gyro.active() ? "giroscópio" : "SEM giroscópio: " + Gyro.why()}${fixedCam ? " · câmera parada" : ""}`, "ok");
   }
 }
 function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
@@ -458,7 +459,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.10")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.10.1")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
