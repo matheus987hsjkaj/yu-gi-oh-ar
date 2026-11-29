@@ -61,16 +61,23 @@ const Gyro = (() => {
     return a && b ? rotH(a, b, W, H, hfovDeg) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
   }
   function screenDeg() { return (screen.orientation && screen.orientation.angle) || window.orientation || 0; }
+  const stats = { rel: 0, abs: 0, nulos: 0 }; let src = null;
   function start() {
     if (listening || typeof window === "undefined" || typeof DeviceOrientationEvent === "undefined") return;
     listening = true;
-    window.addEventListener("deviceorientation", (e) => {
-      if (e.alpha == null || e.beta == null || e.gamma == null) return;
+    // alguns aparelhos/navegadores mandam alpha nulo no "deviceorientation" e só preenchem o "absolute": ouve os dois
+    // e usa o 1º que vier com dados (sem misturar: as bases de alpha são diferentes)
+    const on = (kind) => (e) => {
+      stats[kind]++;
+      if (e.alpha == null || e.beta == null || e.gamma == null) { stats.nulos++; return; }
+      if (!src) src = kind; else if (src !== kind) return;
       // relógio da página (mesma base do vídeo); o timeStamp do evento nem sempre está nessa base
       const t = performance.now();
       hist.push({ t, q: cameraQuat(e.alpha, e.beta, e.gamma, screenDeg()) });
       while (hist.length > 2 && t - hist[0].t > 3000) hist.shift();
-    });
+    };
+    window.addEventListener("deviceorientation", on("rel"));
+    window.addEventListener("deviceorientationabsolute", on("abs"));
   }
   // Conferência automática: a previsão do giroscópio tem que chegar mais perto da posição medida pela câmera do
   // que "não mexer". Se, com movimento de verdade, ela errar mais na maioria das vezes, o giroscópio é desligado
@@ -82,7 +89,7 @@ const Gyro = (() => {
     if (good + bad >= 12 && bad > good) { enabled = false; console.warn("giroscópio desligado: previsões piores que a câmera", good, bad); }
   }
   // motivo para o status: sem dados do sensor (navegador bloqueou) ou desligado pela conferência
-  function why() { return !hist.length ? "sem dados do sensor (libere sensores de movimento)" : !enabled ? `desligado: previu pior que a câmera (${good} certas, ${bad} erradas)` : ""; }
-  return { start, why, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
+  function why() { return !hist.length ? (stats.rel + stats.abs ? `sensor manda vazio (${stats.rel + stats.abs} eventos, ${stats.nulos} vazios)` : "nenhum evento do sensor") : !enabled ? `desligado: previu pior que a câmera (${good} certas, ${bad} erradas)` : ""; }
+  return { start, why, stats, source: () => src, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
 })();
 if (typeof module !== "undefined") module.exports = Gyro;
