@@ -7,7 +7,7 @@
 "use strict";
 const Gyro = (() => {
   const D = Math.PI / 180, hist = [];
-  let listening = false, enabled = true;
+  let listening = false, enabled = false;   // liga depois de calibrar no aparelho
   const qMul = (a, b) => [
     a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
     a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
@@ -47,9 +47,12 @@ const Gyro = (() => {
   }
   /** Homografia (3×3 em linhas) que leva um pixel da imagem no instante da orientação q0 para o instante de q1
    *  (só giro; para a mesa a 30–60 cm e giros de mão o deslocamento é pequeno e a câmera corrige). */
-  function rotH(q0, q1, W, H, hfovDeg) {
-    const M = qToM(qMul(qConj(q1), q0)), c = [1, -1, -1];      // eixos three.js -> OpenCV (y para baixo, z para a frente)
-    const R = M.map((v, i) => v * c[Math.floor(i / 3)] * c[i % 3]);
+  // v: variante calibrada no aparelho (sinais dos eixos e/ou giro invertido), ver calibrate()
+  function rotH(q0, q1, W, H, hfovDeg, v) {
+    let M = qToM(qMul(qConj(q1), q0));
+    if (v && v.inv) M = [M[0], M[3], M[6], M[1], M[4], M[7], M[2], M[5], M[8]];
+    const sg = (v && v.S) || [1, 1, 1], c = [1, -1, -1];      // eixos three.js -> OpenCV (y para baixo, z para a frente)
+    const R = M.map((x, i) => x * c[Math.floor(i / 3)] * c[i % 3] * sg[Math.floor(i / 3)] * sg[i % 3]);
     const f = (W / 2) / Math.tan((hfovDeg * D) / 2), cx = W / 2, cy = H / 2;
     const K = [f, 0, cx, 0, f, cy, 0, 0, 1], Ki = [1 / f, 0, -cx / f, 0, 1 / f, -cy / f, 0, 0, 1];
     const m3 = (a, b) => { const r = new Array(9).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j]; return r; };
@@ -57,9 +60,31 @@ const Gyro = (() => {
   }
   /** Homografia de giro entre dois instantes (identidade sem giroscópio ou desligado). */
   function between(t0, t1, W, H, hfovDeg) {
-    const a = enabled && qAt(t0), b = enabled && qAt(t1);
-    return a && b ? rotH(a, b, W, H, hfovDeg) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    const a = enabled && qAt(t0 + cur.off), b = enabled && qAt(t1 + cur.off);
+    return a && b ? rotH(a, b, W, H, hfovDeg, cur) : [1, 0, 0, 0, 1, 0, 0, 0, 1];
   }
+  // Calibração no próprio aparelho: atraso do sensor em relação ao vídeo e sinais dos eixos variam entre celulares.
+  // Cada leitura da câmera com movimento testa 56 variantes; usa a que mais acerta, se acertar bem mais que "parado".
+  const CANDS = [];
+  for (const off of [-60, -30, 0, 30, 60, 90, 120]) for (const S of [[1, 1, 1], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]]) for (const inv of [false, true]) CANDS.push({ off, S, inv });
+  let cur = CANDS.find((c) => c.off === 0 && !c.inv && c.S[0] === 1 && c.S[1] === 1), samples = [], ratio = null;
+  function calibrate(t0, t1, Hprev, Hmeas, pts, W, H, hfovDeg) {
+    if (!hist.length) return;
+    const ap = (M, p) => { const w = M[6] * p[0] + M[7] * p[1] + M[8]; return [(M[0] * p[0] + M[1] * p[1] + M[2]) / w, (M[3] * p[0] + M[4] * p[1] + M[5]) / w]; };
+    const m3 = (a, b) => { const r = new Array(9).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i * 3 + j] += a[i * 3 + k] * b[k * 3 + j]; return r; };
+    const target = pts.map((p) => ap(Hmeas, p));
+    const err = (M) => Math.max(...pts.map((p, i) => { const a = ap(M, p); return Math.hypot(a[0] - target[i][0], a[1] - target[i][1]); }));
+    const still = err(Hprev);
+    if (!(still >= 6)) return;                                   // sem movimento: nada a aprender
+    const e = CANDS.map((c) => { const a = qAt(t0 + c.off), b = qAt(t1 + c.off); return a && b ? err(m3(rotH(a, b, W, H, hfovDeg, c), Hprev)) : still; });
+    samples.push({ still, e }); if (samples.length > 40) samples.shift();
+    if (samples.length < 10) return;
+    const sum = (f) => samples.reduce((a, s) => a + f(s), 0);
+    const st = sum((s) => s.still), best = CANDS.map((c, i) => sum((s) => s.e[i])).reduce((bi, v, i, arr) => (v < arr[bi] ? i : bi), 0);
+    ratio = sum((s) => s.e[best]) / st;
+    cur = CANDS[best]; enabled = ratio < 0.75;
+  }
+  function check() { /* substituída por calibrate() */ }
   function screenDeg() { return (screen.orientation && screen.orientation.angle) || window.orientation || 0; }
   const stats = { rel: 0, abs: 0, nulos: 0 }; let src = null;
   function start() {
@@ -82,14 +107,9 @@ const Gyro = (() => {
   // Conferência automática: a previsão do giroscópio tem que chegar mais perto da posição medida pela câmera do
   // que "não mexer". Se, com movimento de verdade, ela errar mais na maioria das vezes, o giroscópio é desligado
   // (sensor com eixos trocados neste aparelho, por exemplo).
-  let good = 0, bad = 0;
-  function check(errGyro, errStill) {
-    if (!enabled || errStill < 6) return;
-    if (errGyro < errStill) good++; else bad++;
-    if (good + bad >= 12 && bad > good) { enabled = false; console.warn("giroscópio desligado: previsões piores que a câmera", good, bad); }
-  }
+
   // motivo para o status: sem dados do sensor (navegador bloqueou) ou desligado pela conferência
-  function why() { return !hist.length ? (stats.rel + stats.abs ? `sensor manda vazio (${stats.rel + stats.abs} eventos, ${stats.nulos} vazios)` : "nenhum evento do sensor") : !enabled ? `desligado: previu pior que a câmera (${good} certas, ${bad} erradas)` : ""; }
-  return { start, why, stats, source: () => src, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
+  function why() { return !hist.length ? (stats.rel + stats.abs ? `sensor manda vazio (${stats.rel + stats.abs} eventos, ${stats.nulos} vazios)` : "nenhum evento do sensor") : !enabled ? `calibrando (${samples.length}/10 leituras com movimento${ratio != null ? `, erro ${Math.round(ratio * 100)}% do parado` : ""})` : ""; }
+  return { start, why, calibrate, variant: () => ({ ...cur, ratio }), stats, source: () => src, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
 })();
 if (typeof module !== "undefined") module.exports = Gyro;

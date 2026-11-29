@@ -307,7 +307,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.10.4");
+const vision = new Worker("vision-worker.js?v=1.11");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -370,11 +370,9 @@ function onVision(m) {
   }
   rejected = 0; lastSentT = tf;
   // conferência do giroscópio: a previsão desde a leitura anterior tem que chegar mais perto que "não mexer"
-  if (lastVis && Gyro.active()) {
-    const Hp = mul3(Gyro.between(lastVis.t, tf, proc.width, proc.height, applyFov()), lastVis.H);
+  if (lastVis && !m.held) {
     const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
-    const err = (H) => Math.max(...ref.map((p) => { const a = apH(H, p), b = apH(m.H, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); }));
-    Gyro.check(err(Hp), err(lastVis.H));
+    Gyro.calibrate(lastVis.t, tf, lastVis.H, m.H, ref, proc.width, proc.height, applyFov());
   }
   lastVis = { H: m.H, t: tf };
   visPose = { H: m.H, q: tf };
@@ -459,7 +457,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.10.4")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.11")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }

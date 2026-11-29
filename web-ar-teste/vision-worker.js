@@ -9,7 +9,7 @@
  *  3) cartas reconhecidas como marcos fixos (gOff); guarda de deformação (15%).
  */
 "use strict";
-importScripts("lib/opencv-4.10.0.js", "mat.js?v=1.9");
+importScripts("lib/opencv-4.10.0.js", "mat.js" + self.location.search);   // mesma versão do worker (cache do celular)
 
 const WEAK_INLIERS = 40, HOLD_PX = 4, DEFORM_MAX = 0.15, DEFORM_CONFIRM = 5, MAX_SIMULTANEOUS = 6;
 const ORB_EVERY = 15, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5;
@@ -71,6 +71,22 @@ function flowStep(gray, W, H, Hgyro) {
   if (!f) return null;
   return { H: mul3(f.H, lastHtrack), inliers: f.inliers, flow: true, pending: null };
 }
+// Contra a deriva (erros pequenos de quadro a quadro somando): a cada REF_EVERY leituras, o quadro do CADASTRO é
+// entortado para a posição estimada agora e o fluxo óptico mede quanto ainda falta. Mesma perspectiva dos dois
+// lados, então o fluxo acha bem; a correção é absoluta (não acumula).
+let refGray = null;
+const REF_EVERY = 3, REF_MAX_PX = 60;
+function refAlign(gray, Htrack) {
+  if (!refGray || reg.virtual) return null;
+  const W = gray.cols, H = gray.rows, Hm = cv.matFromArray(3, 3, cv.CV_64F, Htrack), warped = new cv.Mat();
+  cv.warpPerspective(refGray, warped, Hm, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0)); Hm.delete();
+  const p0 = regPts.map((p) => apH(Htrack, p)).filter((p) => p[0] > 8 && p[1] > 8 && p[0] < W - 8 && p[1] < H - 8);
+  let f = null; try { f = flowTrack(warped, gray, p0, null); } catch (e) { console.error(e); }
+  warped.delete();
+  if (!f) return null;
+  const Hn = mul3(f.H, Htrack);
+  return cornerMove(Hn, Htrack) < REF_MAX_PX ? { H: Hn, inliers: f.inliers } : null;
+}
 function proposeTracking(m, gray, Hgyro) {
   if (fixedCam) {
     const Ht = lastHtrack || I3;
@@ -79,6 +95,10 @@ function proposeTracking(m, gray, Hgyro) {
   frameN++;
   let t0 = performance.now();
   let r = flowStep(gray, m.cols, m.rows, Hgyro);
+  if (frameN % REF_EVERY === 0 && (r || lastHtrack)) {
+    const a = refAlign(gray, r ? r.H : lastHtrack);
+    if (a) { r = { H: a.H, inliers: a.inliers, flow: true, pending: null }; T.ref = (T.ref || 0) + 1; }
+  }
   T.flow = performance.now() - t0; T.orb = 0; t0 = performance.now();
   if (!r || frameN % ORB_EVERY === 0) {
     const o = trackFrame(tracker, m);
@@ -130,10 +150,19 @@ function onFrame(msg) {
 }
 
 // ---------------------------------------------------------------- cartas
+const refTop = {}, refFrame = {};
 function findCardAt(k) {
   if (!lastLo || !lastHg) return null;
   const z = reg.zones[k]; let f = null;
-  try { f = findCardNear(lastLo, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
+  // 1º pela diferença com a casa vazia do cadastro: o verso de carta impresso em cada casa do tapete tem quase o
+  // tamanho de uma carta e engana a busca por bordas (casa vazia dava "carta em pé"). Bordas só como plano B.
+  if (refTop[k]) try { f = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
+  if (!f) try {
+    f = findCardNear(lastLo, lastHg, z.k, z.rr);
+    // no mesmo lugar e na mesma direção do que já era achado com a casa vazia = o verso impresso, não carta
+    const p = refFrame[k];
+    if (f && p && f.def === p.def && Math.hypot((f.gk - p.gk) * PITCH_MM[0], (f.gr - p.gr) * PITCH_MM[1]) < 6) f = null;
+  } catch (e) { console.error(e); }
   if (f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) f = null;
   if (f) lastFound[k] = f;
   return f;
@@ -185,10 +214,17 @@ function register(msg) {
   gOff = [0, 0]; deformRun = null; frameN = 0; lastHtrack = I3; lastHg = mul3(I3, reg.H);
   empty = {}; for (const k in lastPatch) delete lastPatch[k];
   for (const [k, z] of Object.entries(reg.zones)) empty[k] = zonePatch(m, z.quad);
+  // vista de cima de cada casa de monstro/pêndulo vazia, para achar a carta pela diferença
+  for (const k of Object.keys(refTop)) { refTop[k].delete(); delete refTop[k]; }
+  for (const [k, z] of Object.entries(reg.zones)) if (/^MONSTER_|^ST_[15]$/.test(k)) {
+    const R = rectify(m, reg.H, z.k, z.rr, 1.1, 0.8, 2); refTop[k] = R.img;
+    try { refFrame[k] = findCardNear(m, reg.H, z.k, z.rr); } catch (e) { refFrame[k] = null; }
+  }
   if (tracker) freeTracker(tracker);
   tracker = makeTracker(m);
   buildRegPts();
   if (prevGray) prevGray.delete(); prevGray = new cv.Mat(); cv.cvtColor(m, prevGray, cv.COLOR_RGBA2GRAY);
+  if (refGray) refGray.delete(); refGray = prevGray.clone();
   if (lastLo) lastLo.delete(); lastLo = m;
   return {};
 }

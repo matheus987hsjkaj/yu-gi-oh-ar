@@ -778,6 +778,39 @@ function findCardNear(rgba, Hg, gk, gr) {
   // vista de cima em mm iguais nos 2 eixos: lado longo mais perto da horizontal (eixo das colunas) = carta deitada
   return { gk: k, gr: r, th: best.th, s: best.s, l: best.l, def: Math.abs(Math.cos(best.th)) > Math.abs(Math.sin(best.th)) };
 }
+// Plano B quando findCardNear não acha (cartas encostadas, borda fraca, passo em mm errado): compara a vista de
+// cima atual com a do cadastro (casa vazia). O que mudou e tem tamanho de carta é a carta; a direção do lado
+// longo diz ATK/DEF. Tolerante a tamanho (só a direção importa aqui).
+function findCardByDiff(rgba, Hg, gk, gr, ref) {
+  const ppm = 2, R = rectify(rgba, Hg, gk, gr, 1.1, 0.8, ppm);
+  const d = new cv.Mat(), g = new cv.Mat(), bw = new cv.Mat();
+  cv.absdiff(R.img, ref, d); R.img.delete();
+  cv.cvtColor(d, g, cv.COLOR_RGBA2GRAY); d.delete();
+  cv.threshold(g, bw, 40, 255, cv.THRESH_BINARY); g.delete();
+  const k7 = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(7, 7)), k15 = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(15, 15));
+  cv.morphologyEx(bw, bw, cv.MORPH_OPEN, k7);            // tira linhas finas (grade um pouco fora do lugar)
+  cv.morphologyEx(bw, bw, cv.MORPH_CLOSE, k15);          // junta a carta (arte e texto mudam em partes)
+  k7.delete(); k15.delete();
+  const cs = new cv.MatVector(), hi = new cv.Mat();
+  cv.findContours(bw, cs, hi, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE); bw.delete(); hi.delete();
+  // mancha com cara de carta (lados 42–72 × 62–105 mm, proporção 1,15–2,1) mais perto do centro da casa (≤ 45 mm)
+  let best = null;
+  for (let i = 0; i < cs.size(); i++) {
+    const c = cs.get(i), a = cv.contourArea(c);
+    if (a > 1500 * ppm * ppm) {
+      const m = cv.moments(c), rr = cv.minAreaRect(c);
+      const l = Math.max(rr.size.width, rr.size.height) / ppm, s = Math.min(rr.size.width, rr.size.height) / ppm;
+      const x = m.m10 / m.m00, y = m.m01 / m.m00, d = Math.hypot(x - R.W / 2, y - R.H / 2) / ppm;
+      if (s > 42 && s < 72 && l > 62 && l < 105 && l / s > 1.15 && l / s < 2.1 && d < 45 && (!best || d < best.d))
+        best = { d, x, y, th: 0.5 * Math.atan2(2 * m.mu11, m.mu20 - m.mu02), s, l };
+    }
+    c.delete();
+  }
+  cs.delete();
+  if (!best) return null;
+  const [k, r] = R.toGrid(best.x, best.y);
+  return { gk: k, gr: r, th: best.th, s: best.s, l: best.l, def: Math.abs(Math.cos(best.th)) > Math.abs(Math.sin(best.th)), byDiff: true };
+}
 /** Cantos da carta na imagem (para recortar e identificar), ampliados por "grow". */
 // Variações da carta achada para recortar a arte: a medida pode sair inflada por borda clara, sombra ou reflexo de um
 // lado; aí a carta real (59 × 86 mm) encosta num lado do retângulo medido. Devolve: medida, nominal no centro e
@@ -892,4 +925,4 @@ function quadDeform(qa, qb) {
   return Math.max(Math.abs(aa / ab - 1), Math.abs(ratio(qa) / ratio(qb) - 1));
 }
 
-if (typeof module !== "undefined") module.exports = { flowTrack, goodCorners, cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+if (typeof module !== "undefined") module.exports = { findCardByDiff, flowTrack, goodCorners, cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

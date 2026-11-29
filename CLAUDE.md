@@ -27,7 +27,13 @@
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
 ## Estado (2026-11-29)
-- `main` = v1.6. `wip-v1.7` = v1.10 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- `main` = v1.6. `wip-v1.7` = v1.11 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- v1.11 (após teste da v1.10.4 no Poco/Chrome: DEF nunca, grade derivando com o tempo, giroscópio desligado 6×7):
+  - Carta achada 1º pela DIFERENÇA com a vista de cima da casa vazia do cadastro (`findCardByDiff`, `refTop`); bordas (`findCardNear`) só como plano B e rejeitando o que já existia no cadastro (`refFrame`): o verso impresso em cada casa do tapete passava por carta em pé. Teste com fotos reais (carta colada): em pé → ATK, deitada → DEF, vazia → nada; foto real 695ffa12 → 4aec2a9f: Big Jaws deitada → DEF.
+  - Anti-deriva: a cada 3 leituras, quadro do cadastro entortado para a pose atual + fluxo (`refAlign`). Simulação 400 quadros: erro médio 1,67 → 0,11 px.
+  - Giroscópio: começa desligado e se calibra no aparelho (atraso −60…120 ms × sinais dos eixos × inverso; liga se erro < 75% do "parado"). Teste com sensor atrasado 60 ms e eixo trocado: acha 60 ms, erro 9%.
+  - Worker carrega `mat.js` com a mesma `?v=` (antes ficava preso no `mat.js?v=1.9` do cache).
+  - Carta não reconhecida: nada por padrão. Confirmação de casa por tempo (0,4 s).
 - v1.10 (após teste da v1.9 no Poco: 2–6 leituras/s, grade entortando ao levantar, monstro grande, "?" em casas vazias, giroscópio inativo):
   - Fluxo só com cantos/meios das molduras (cantos fortes só se falhar); aceita com ≥ 20 pontos e ≥ 60% concordando; ORB a cada 15. Worker no PC: 26 → 14 ms/quadro; erro na simulação 1,5 px (antes 0,5).
   - Tamanho: metros por casa = `PITCH_MM` medido; caixa do monstro animado (6 momentos do Idle); pé = 1,0 carta, altura ≤ 9 cm. Drake Shark: 5,5 × 5,8 × 8,6 cm (headless).
@@ -51,9 +57,11 @@
 - Testes da v1.7 (fora do celular): cadastro em 9 vistas simuladas (60–27 cm, de lado, girado) + 2 fotos reais do tapete do usuário (inclinadas, Campo/Cemitério cortados): todos certos. Chrome headless com a foto real como câmera: cadastro 2,5 s, carta deitada na M3 → DEF → Abyss_Shark em Defense_Idle; Zona do Pêndulo: carta desconhecida e magia não invocam, Pêndulo invoca (reconhecimento simulado).
 - Foto real do usuário (carta deitada Drake Shark na M3, 1920×1080): v1.6 não achava a carta (escala) e a casa dizia ATK; v1.7 acha (59 × 86 mm, def), reconhece pela arte (17 pontos) e o drake_shark_v1 fica em Defense_Idle (Chrome headless, foto como câmera).
 - v1.7.3 (Chrome headless, foto real e versões giradas no plano do tapete): deitada p/ esquerda → DEF; em pé → ATK; deitada p/ direita → DEF; em pé → ATK; entrar já deitada p/ direita → reconhecida e DEF. As imagens giradas são reamostradas (piores que uma foto real).
-- Não testado no celular: v1.4 a v1.10 (v1.9 testada pelo usuário: ver v1.10) (o usuário testou a v1.8 no Poco: melhorou de perto; animações travavam às vezes; campo ainda mexia ao mover o celular).
+- Não testado no celular: v1.11 (v1.10.4 testada: ver v1.11) (o usuário testou a v1.8 no Poco: melhorou de perto; animações travavam às vezes; campo ainda mexia ao mover o celular).
 
 ## Erros a não repetir
+- Tapete com verso de carta impresso em cada casa (~60×80 mm): busca por bordas acha "carta" em casa vazia; usar diferença com o cadastro.
+- `importScripts` do worker precisa da mesma `?v=` (cache do celular).
 - Visão no laço de desenho trava as animações: manter no worker.
 - `timeStamp` de `deviceorientation` pode não estar na base do `performance.now()`.
 - Mesa lisa/escura: ORB falha (pouca textura); não depender dele.
