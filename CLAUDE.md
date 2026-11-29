@@ -27,7 +27,9 @@
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
 ## Estado (2026-11-28)
-- `main` = v1.6. GitHub `wip-v1.7` = dc7b42c (v1.7.2, mas com o `index.html` antigo `?v=1.7`: o celular pode ter usado scripts velhos do cache). No disco: v1.7.3, sem commit. Pages aponta para `wip-v1.7`. Git do PC: identidade configurada só no repo.
+- `main` = v1.6. `wip-v1.7` = v1.8 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- v1.8: Modo óculos na página normal (`drawHeadset`: metade central do recorte da tela em cada olho, `?olhos=N`; toque sai). `xr.html`/`xr.js`: modo AR WebXR (hit-test + camera-access + âncora; cadastro numa vista de cima em escala real 1,25 mm/px; grade projetada pela pose a cada 150 ms; modo óculos próprio). **Poco X6 Pro não tem ARCore: `xr.html` não abre nele.** `ar3d.js`: `initXR`, `setGridXR`, `setBoardMatrix`, `setAnchorLocal` (monstros num grupo `board`).
+- Testes v1.8: matemática do XR com câmera simulada (projeção 0,00 px; fixando a 42–60 cm, casas a ≤ 1,9 mm; a 27 cm, 21 mm); `xr.html` carrega sem erros (sem XR no headless); modo óculos com foto real (Chrome headless). XR nunca rodou num aparelho.
 - v1.7 no disco, sem commit:
   - "Analisar tapete" com celular baixo/perto: `registerAuto` endireita o quadro pela inclinação (`tiltRectifier`, K·R·K⁻¹; sensor + 90/62/52/44/37°) antes de `registerNearHalf`; casas fora da imagem só desempatam a coluna; empate → `monsterSpread` (as 5 Zonas de Monstro têm a mesma cor).
   - Zonas do Pêndulo (ST_1/ST_5): só carta de Pêndulo invoca (sempre ATK); magia/armadilha ou carta não reconhecida ali não invoca nada. Tipo vem de `cartas-tipos.json` (gerado por `tools/card-data/build_card_types.py` a partir de `data/decks` + `data/cards/initial_set.json`). Deck Shark atual não tem Pêndulo.
@@ -40,7 +42,7 @@
 - Testes da v1.7 (fora do celular): cadastro em 9 vistas simuladas (60–27 cm, de lado, girado) + 2 fotos reais do tapete do usuário (inclinadas, Campo/Cemitério cortados): todos certos. Chrome headless com a foto real como câmera: cadastro 2,5 s, carta deitada na M3 → DEF → Abyss_Shark em Defense_Idle; Zona do Pêndulo: carta desconhecida e magia não invocam, Pêndulo invoca (reconhecimento simulado).
 - Foto real do usuário (carta deitada Drake Shark na M3, 1920×1080): v1.6 não achava a carta (escala) e a casa dizia ATK; v1.7 acha (59 × 86 mm, def), reconhece pela arte (17 pontos) e o drake_shark_v1 fica em Defense_Idle (Chrome headless, foto como câmera).
 - v1.7.3 (Chrome headless, foto real e versões giradas no plano do tapete): deitada p/ esquerda → DEF; em pé → ATK; deitada p/ direita → DEF; em pé → ATK; entrar já deitada p/ direita → reconhecida e DEF. As imagens giradas são reamostradas (piores que uma foto real).
-- Não testado no celular: v1.4 a v1.7.3.
+- Não testado no celular: v1.4 a v1.8.
 
 ## Erros a não repetir
 - Mesa lisa/escura: ORB falha (pouca textura); não depender dele.
@@ -56,6 +58,7 @@
 - Posição ATK/DEF pela forma da casa (`readZone`) erra com carta deitada em perspectiva; usar a carta achada.
 
 ## Próximos passos
-1. Commit em `wip-v1.7` e push; Pages já aponta para `wip-v1.7`. Usuário testa no Poco: Analisar tapete de perto, carta deitada, modelos via "Carregar meus modelos". Se ok: merge no `main` e Pages de volta para `main`.
-2. Xyz Remora (43138260): ligada a `xyz_remora` em `modelos-config.js`, mas falta entrar no índice: `python tools/card-data/add_cards.py 43138260` no PC (baixa arte/tipo do YGOPRODeck; o ambiente do Claude não alcança esse site). Script testado só com imagem local (`--img`). Confirmar as cartas deduzidas dos outros 8.
+1. Usuário testa v1.8 no Poco: Analisar tapete de perto, carta deitada/girar, modelos via "Carregar meus modelos", Modo óculos. Se ok: merge no `main` e Pages de volta para `main`.
+   - Campo fixo de verdade/andar em volta no Poco (sem ARCore): só com rastreio próprio (sem WebXR) ou outro aparelho; Quest 3 (Unity) é o alvo final.
+2. Xyz Remora (43138260): ligada a `xyz_remora` em `modelos-config.js`, mas falta entrar no índice (o commit 22e6769 não incluiu): `python tools/card-data/add_cards.py 43138260` no PC (baixa arte/tipo do YGOPRODeck; o ambiente do Claude não alcança esse site). Script testado só com imagem local (`--img`). Confirmar as cartas deduzidas dos outros 8.
 3. Depois: Zonas de Monstro Extra; PV na página; ataque com alvo; magias/armadilhas; sincronizar 2 celulares.

@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.7.3";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.8";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -29,6 +29,8 @@ let renderer, scene, camera, clock, canvas, W = 800, H = 600;
 let grid = null;                       // { Hw (mundo->imagem), zones: {key: {x,z}} }
 const loader = new GLTFLoader(), cache = {}, live = {};
 let lastSummoned = null;
+let board = null, xrMode = false;       // modo WebXR: monstros num grupo preso ao mundo (âncora do campo)
+const parentObj = () => board || scene;
 
 export function init(canvasEl) {
   canvas = canvasEl;
@@ -97,6 +99,11 @@ export function setGrid(reg, frameW, frameH) {
 const anchors = {};
 /** Centro real da carta na grade (casas), ou null para voltar ao centro da zona. */
 export function setAnchor(key, g) { if (g) anchors[key] = g; else delete anchors[key]; }
+/** Modo XR: põe o monstro da zona num ponto do tabuleiro (metros, eixos do campo); null volta ao centro da zona. */
+export function setAnchorLocal(key, xz) {
+  const sl = live[key], z = grid && grid.zones[key]; if (!sl || !z) return;
+  const [x, zz] = xz || [z.x, z.z]; sl.root.position.set(x, 0, zz);
+}
 export function updatePose(Hg) {
   if (!grid) return null;
   const Hw = mat3mul(Hg, grid.A);
@@ -154,7 +161,7 @@ export async function summon(key, modelId, position) {
   slot.root.position.set(z.x, 0, z.z);
   slot.root.rotation.y = Math.PI;                                            // olha para o oponente (−Z)
   const halo = ring(position === "DEF" ? 0x5aa0ff : 0x36c2ff); slot.root.add(halo); slot.halo = halo;
-  scene.add(slot.root);
+  parentObj().add(slot.root);
   let gltf;
   try { gltf = await preload(modelId); } catch (e) { return; }
   if (live[key] !== slot) return;                                           // foi removido enquanto carregava
@@ -166,7 +173,7 @@ export async function summon(key, modelId, position) {
   for (const c of gltf.animations) slot.actions[c.name] = slot.mixer.clipAction(c);
   slot.mixer.addEventListener("finished", (e) => {
     const n = e.action.getClip().name;
-    if (n === "Destroy") { scene.remove(slot.root); if (live[key] === slot) delete live[key]; return; }
+    if (n === "Destroy") { slot.root.removeFromParent(); if (live[key] === slot) delete live[key]; return; }
     if (slot.dying) return;
     if (slot.position === "DEF" && n !== "Defense" && slot.actions.Defense) play(slot, "Defense");   // Summon/Attack/Damage em defesa: volta à guarda
     else rest(slot);
@@ -212,12 +219,12 @@ export function summonLabel(key, text, position, sub) {
   const slot = { key, root: new THREE.Group(), label: true, position };
   const z = grid.zones[key]; slot.root.position.set(z.x, 0, z.z);
   const halo = ring(0x36c2ff); slot.root.add(halo); slot.halo = halo; slot.root.add(spr);
-  scene.add(slot.root); live[key] = slot;
+  parentObj().add(slot.root); live[key] = slot;
 }
 
 export function remove(key, instant) {
   const slot = live[key]; if (!slot) return;
-  if (instant || !slot.actions || !slot.actions.Destroy) { scene.remove(slot.root); delete live[key]; return; }
+  if (instant || !slot.actions || !slot.actions.Destroy) { slot.root.removeFromParent(); delete live[key]; return; }
   if (slot.dying) return;
   slot.dying = true; play(slot, "Destroy");
 }
@@ -273,11 +280,42 @@ export function setSize(f) {
 }
 export function getSize() { return sizeFactor; }
 
-function tick() {
-  const d = clock.getDelta();
+function animate(d) {
   for (const s of Object.values(live)) {
     if (s.mixer) s.mixer.update(d);
     if (s.halo) s.halo.rotation.z += d * 0.8;
   }
+}
+function tick() {
+  animate(clock.getDelta());
   if (grid) renderer.render(scene, camera);
 }
+
+// ---------------------------------------------------------------- modo WebXR (Chrome + ARCore)
+/** Cria o renderizador WebXR. onFrame(t, frame) roda a cada quadro AR antes de desenhar; se devolver true,
+ *  ele mesmo desenhou (modo óculos) e o desenho normal é pulado. */
+export function initXR(onFrame) {
+  renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.setPixelRatio(window.devicePixelRatio);
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.xr.enabled = true;
+  renderer.xr.setReferenceSpaceType("local");
+  scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight(0xdff0ff, 0x30302a, 1.7));
+  const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(0.2, 0.6, 0.35); scene.add(sun);
+  camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.01, 20);
+  board = new THREE.Group(); board.matrixAutoUpdate = false; board.visible = false; scene.add(board);
+  clock = new THREE.Clock(); xrMode = true;
+  renderer.setAnimationLoop((t, frame) => {
+    animate(clock.getDelta());
+    const drawn = frame && onFrame ? onFrame(t, frame) : false;
+    if (!drawn) renderer.render(scene, camera);
+  });
+  for (const m of MODELS) preload(m.id).catch(() => {});
+  return { renderer, scene, THREE };
+}
+/** Modo XR: zonas em metros no tabuleiro ({key: {k, rr, x, z}}; x para a direita, z para o jogador). */
+export function setGridXR(zones, pxM, pzM) { grid = { zones, pxM, pzM }; board.visible = true; }
+/** Modo XR: pose do tabuleiro no mundo (matriz 4×4 em colunas, como XRRigidTransform.matrix). */
+export function setBoardMatrix(m) { board.matrix.fromArray(m); board.matrixWorldNeedsUpdate = true; }

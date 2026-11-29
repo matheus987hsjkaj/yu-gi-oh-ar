@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.7.3)</title>
+<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.8)</title>
 <style>
   :root { color-scheme: dark; --bg:#05080c; --fg:#e8eef5; --muted:#93a3b3; --you:#36c2ff; --ok:#3ddc84; --warn:#f2c14e; --bad:#ff5a6e; }
   * { box-sizing: border-box; }
@@ -36,6 +36,8 @@
   #help .card { max-width: 520px; background: #0e1620; border: 1px solid #ffffff22; border-radius: 16px; padding: 18px; line-height: 1.5; }
   #help h1 { font-size: 18px; margin: 0 0 8px; } #help ol { padding-left: 20px; margin: 8px 0 14px; } #help li { margin: 4px 0; }
   #help p { color: var(--muted); font-size: 13px; margin: 6px 0; }
+  #sbs { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 20; background: #000; }
+  body.headset #top, body.headset #lp { display: none; }
   #three { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; pointer-events:none; }
   select { appearance:none; border:1px solid #ffffff33; background:#0b141dcc; color:var(--fg); border-radius:10px; padding:10px 12px; font:600 14px system-ui,sans-serif; }
   #top .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
@@ -51,6 +53,7 @@
   <video id="video" playsinline muted></video>
   <canvas id="three"></canvas>
   <canvas id="overlay"></canvas>
+  <canvas id="sbs" hidden></canvas>
 </div>
 
 <div id="top">
@@ -65,6 +68,8 @@
       <button id="btn-vf" disabled>Campo virtual (sem tapete)</button>
       <button id="btn-zones" disabled>Zonas: ligadas</button>
       <button id="btn-fixcam">Câmera parada: desligada</button>
+      <button id="btn-headset">Modo óculos</button>
+      <a href="xr.html" style="color:#9fd8ff;align-self:center">Modo AR com campo fixo (só celular com ARCore)</a>
       <button id="btn-save" disabled>Salvar foto p/ diagnóstico</button>
       <button id="btn-destroy" disabled>Destruir</button>
       <button id="btn-smaller" aria-label="Diminuir os monstros">Tamanho −</button>
@@ -115,12 +120,12 @@
   </div>
 </div>
 
-<script src="mat.js?v=1.7.3"></script>
-<script src="app.js?v=1.7.3"></script>
+<script src="mat.js?v=1.8"></script>
+<script src="app.js?v=1.8"></script>
 <script src="lib/opencv-4.10.0.js" async onload="onOpenCvLoaded()"></script>
 <script type="module">
-  import * as AR3D from "./ar3d.js?v=1.7.3";
-  import { modelForPasscode } from "./modelos-config.js?v=1.7.3";
+  import * as AR3D from "./ar3d.js?v=1.8";
+  import { modelForPasscode } from "./modelos-config.js?v=1.8";
   window.AR3D = AR3D; window.modelForPasscode = modelForPasscode;
   AR3D.init(document.getElementById("three"));
   const sel = document.getElementById("model-pick");

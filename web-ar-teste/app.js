@@ -619,8 +619,37 @@ function drawPanel(z, t, vm) {
   ctx.restore();
 }
 
+// Modo óculos (caixa de celular tipo Cardboard, celular deitado): a imagem que estaria no centro da tela vai para
+// as duas metades (olho esquerdo/direito), com a câmera e os monstros na mesma escala. Toque na tela para sair.
+// ?olhos=N desloca as duas imagens N% da largura para ajustar à distância entre os olhos.
+let headset = false;
+const EYE_SHIFT = parseFloat(new URLSearchParams(location.search).get("olhos") || "0") / 100;
+function setHeadset(on) {
+  headset = on; $("sbs").hidden = !on; document.body.classList.toggle("headset", on);
+  $("btn-headset").textContent = on ? "Sair do modo óculos" : "Modo óculos";
+  if (on) { setMenu(false); try { document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); screen.orientation && screen.orientation.lock && screen.orientation.lock("landscape").catch(() => {}); } catch (e) {} }
+}
+$("btn-headset").addEventListener("click", () => setHeadset(!headset));
+$("sbs").addEventListener("click", () => setHeadset(false));
+function drawHeadset() {
+  const c = $("sbs"), SW = c.clientWidth, SH = c.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
+  if (c.width !== Math.round(SW * dpr)) { c.width = Math.round(SW * dpr); c.height = Math.round(SH * dpr); }
+  const g = c.getContext("2d"), vw = video.videoWidth, vh = video.videoHeight;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = "#000"; g.fillRect(0, 0, SW, SH);
+  if (!vw) return;
+  // mesmo recorte que a tela mostra (object-fit: cover); cada olho recebe a metade central dele
+  const sc = Math.max(SW / vw, SH / vh), visW = SW / sc, visH = SH / sc, y0 = (vh - visH) / 2;
+  const three = $("three"), tx = three.width / vw, ty = three.height / vh;
+  for (let eye = 0; eye < 2; eye++) {
+    const x0 = (vw - visW) / 2 + visW / 4 + (eye ? -1 : 1) * EYE_SHIFT * visW;
+    g.drawImage(video, x0, y0, visW / 2, visH, eye * SW / 2, 0, SW / 2, SH);
+    if (three.width) g.drawImage(three, x0 * tx, y0 * ty, (visW / 2) * tx, visH * ty, eye * SW / 2, 0, SW / 2, SH);
+  }
+  g.fillStyle = "#000"; g.fillRect(SW / 2 - 1, 0, 2, SH);
+}
 function loop(t) {
   requestAnimationFrame(loop);
+  if (headset) drawHeadset();
   const W = overlay.clientWidth, H = overlay.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
   if (overlay.width !== Math.round(W * dpr)) { overlay.width = Math.round(W * dpr); overlay.height = Math.round(H * dpr); }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);

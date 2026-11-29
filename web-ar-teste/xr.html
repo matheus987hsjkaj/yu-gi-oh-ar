@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>AR com campo fixo — Yu-Gi-Oh! na mesa (v1.8)</title>
+<script type="importmap">{ "imports": { "three": "./lib/three-0.160.0/three.module.min.js" } }</script>
+<style>
+  :root { color-scheme: dark; --fg:#e8eef5; --muted:#93a3b3; --ok:#3ddc84; --warn:#f2c14e; --bad:#ff5a6e; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: #05080c; color: var(--fg); font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body.xr { background: transparent; }
+  button, select { appearance: none; border: 1px solid #ffffff33; background: #0b141dcc; color: var(--fg); border-radius: 10px; padding: 10px 12px; font: 600 14px system-ui, sans-serif; }
+  button.primary { background: #0f6fa0e6; border-color: #36c2ff; }
+  button:disabled { opacity: .45; }
+  #start { max-width: 560px; margin: 0 auto; padding: 20px; line-height: 1.5; }
+  #start h1 { font-size: 19px; } #start p, #start li { color: var(--muted); font-size: 14px; } #start ol { padding-left: 20px; }
+  #start .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  #ui { position: fixed; inset: 0; pointer-events: none; }
+  #bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; align-items: center;
+         padding: 10px 12px calc(10px + env(safe-area-inset-bottom,0px)); background: linear-gradient(#0000, #000c); pointer-events: auto; }
+  #status { position: absolute; top: 0; left: 0; right: 0; padding: calc(10px + env(safe-area-inset-top,0px)) 14px 10px; font-size: 14px; color: var(--fg);
+            background: linear-gradient(#000c, #0000); }
+  #status.ok { color: var(--ok); } #status.warn { color: var(--warn); } #status.bad { color: var(--bad); }
+  body:not(.xr) #bar, body:not(.xr) #status-wrap { display: none; }
+  body.headset #bar, body.headset #status { display: none; }
+  #headset-exit { display: none; }
+  body.headset #headset-exit { display: block; position: absolute; left: 50%; top: 8px; transform: translateX(-50%); pointer-events: auto; opacity: .55; }
+  #start-status { color: var(--warn); font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>AR com campo fixo (teste v1.8)</h1>
+  <ol>
+    <li>Use o <b>Chrome</b> no Android (precisa do <i>Google Play Services para RA</i>).</li>
+    <li>Carregue os seus modelos .glb abaixo, se quiser.</li>
+    <li>Toque em <b>Entrar em AR</b> e mexa o celular devagar até aparecer o <b>anel azul</b> no tapete.</li>
+    <li>A uns <b>40–60 cm</b> do tapete, com a <b>sua metade vazia</b> na tela e o anel no meio dela, toque em <b>Fixar campo</b>.</li>
+    <li>Depois pode chegar perto e andar em volta: o campo fica preso na mesa.</li>
+  </ol>
+  <p id="xr-msg">Verificando AR…</p>
+  <p id="cv-msg">Carregando a visão computacional…</p>
+  <div class="row"><label>Meus modelos (.glb): <input id="model-files" type="file" accept=".glb" multiple></label></div>
+  <p id="models-msg"></p>
+  <div class="row"><select id="model-pick"></select></div>
+  <p>Modo óculos: para caixa de celular (tipo Cardboard), com o celular deitado. Ajuste fino da distância entre os olhos pelo endereço: <code>?olhos=3</code> (ou −3).</p>
+  <button id="btn-enter" class="primary" disabled style="width:100%">Entrar em AR</button>
+  <p><a href="index.html" style="color:#9fd8ff">Voltar ao modo normal</a></p>
+</div>
+
+<div id="ui">
+  <div id="status"></div>
+  <button id="headset-exit">Sair do modo óculos</button>
+  <div id="bar">
+    <button id="btn-fix" class="primary">Fixar campo</button>
+    <button id="btn-attack">Atacar</button>
+    <button id="btn-damage">Dano</button>
+    <button id="btn-smaller">− Tamanho</button>
+    <button id="btn-bigger">+ Tamanho</button>
+    <button id="btn-headset">Modo óculos</button>
+    <button id="btn-photo">Salvar foto</button>
+    <button id="btn-exit">Sair</button>
+  </div>
+</div>
+
+<script src="mat.js?v=1.8"></script>
+<script src="lib/opencv-4.10.0.js" async onload="window.onOpenCvLoaded && onOpenCvLoaded()"></script>
+<script type="module" src="xr.js?v=1.8"></script>
+</body>
+</html>
