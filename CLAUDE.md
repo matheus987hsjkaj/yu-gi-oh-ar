@@ -27,7 +27,8 @@
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
 ## Estado (2026-11-29)
-- `main` = v1.6. `wip-v1.7` = v1.11.1 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- `main` = v1.6. `wip-v1.7` = v1.11.2 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- v1.11.2: `bahamut_shark` (440556) na config; modelo carregado com o nome da carta ("Bahamut_Shark.glb") liga sozinho (`AR3D.hasModel`); `ar3d.js` importava `modelos-config.js?v=1.9` (cache) e o worker baixava `cartas-indice.json` sem versão: agora com a versão. Headless: arquivo Bahamut_Shark.glb + Bahamut reconhecida → Idle.
 - v1.11.1: Menu → "Gravar diagnóstico (20 s)" baixa .json com quadros de 800 px (JPEG), respostas do worker, cadastro, ids e eventos do sensor (headless: 192 quadros, ok); rastreio perdido não troca o quadro de partida do fluxo e tenta `refAlign` a cada quadro; ORB a cada 4 quadros perdidos. v1.11 no Poco: 1,7 leituras/s, 256 ms, "parado", grade deslocada, giroscópio 102% (não liga).
 - v1.11 (após teste da v1.10.4 no Poco/Chrome: DEF nunca, grade derivando com o tempo, giroscópio desligado 6×7):
   - Carta achada 1º pela DIFERENÇA com a vista de cima da casa vazia do cadastro (`findCardByDiff`, `refTop`); bordas (`findCardNear`) só como plano B e rejeitando o que já existia no cadastro (`refFrame`): o verso impresso em cada casa do tapete passava por carta em pé. Teste com fotos reais (carta colada): em pé → ATK, deitada → DEF, vazia → nada; foto real 695ffa12 → 4aec2a9f: Big Jaws deitada → DEF.
@@ -62,7 +63,8 @@
 
 ## Erros a não repetir
 - Tapete com verso de carta impresso em cada casa (~60×80 mm): busca por bordas acha "carta" em casa vazia; usar diferença com o cadastro.
-- `importScripts` do worker precisa da mesma `?v=` (cache do celular).
+- Todo import/fetch precisa da mesma `?v=` (worker, `ar3d.js` → `modelos-config.js`, `cartas-indice.json`): cache do celular.
+- Modelo novo sem `passcode` em `modelos-config.js` não liga à carta (Bahamut): nome do arquivo = nome da carta agora basta.
 - Visão no laço de desenho trava as animações: manter no worker.
 - `timeStamp` de `deviceorientation` pode não estar na base do `performance.now()`.
 - Mesa lisa/escura: ORB falha (pouca textura); não depender dele.

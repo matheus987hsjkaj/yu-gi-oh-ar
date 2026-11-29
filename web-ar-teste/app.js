@@ -325,7 +325,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.11.1");
+const vision = new Worker("vision-worker.js?v=1.11.2");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -478,7 +478,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.11.1")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.11.2")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -502,7 +502,9 @@ function onIdentified(m) {
     setStatus(`${r.best.name} na Zona do Pêndulo: não é carta de Pêndulo, nenhum monstro.`, "warn");
   } else if (m.ok) {
     track[k].card = r.best;
-    const model = modelForPasscode(r.best.passcode);
+    // pelo passcode da configuração; senão, um modelo carregado com o nome da carta ("Bahamut_Shark.glb" → bahamut_shark)
+    const byName = r.best.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+    const model = modelForPasscode(r.best.passcode) || (AR3D.hasModel(byName) ? byName : null);
     if (model) AR3D.summon(k, model, pos);
     else AR3D.summonLabel(k, r.best.name, pos, "sem modelo 3D ainda");
     setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");

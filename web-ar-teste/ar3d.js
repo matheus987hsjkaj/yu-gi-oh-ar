@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.9";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.11.2";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -57,6 +57,9 @@ function preload(id) {
 }
 
 /** Modelos escolhidos pelo jogador no próprio aparelho (não saem do celular). Devolve os ids. */
+/** Já existe modelo carregado com esse id? */
+export function hasModel(id) { return !!cache[id]; }
+
 export function addFiles(files) {
   const ids = [];
   for (const f of files) {

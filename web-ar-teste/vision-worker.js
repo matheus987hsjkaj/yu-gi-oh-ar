@@ -208,7 +208,7 @@ function identify(msg) {
 // ---------------------------------------------------------------- mensagens
 async function init() {
   if (cv instanceof Promise) self.cv = await cv; else if (!cv.Mat) await new Promise((r) => (cv.onRuntimeInitialized = r));
-  try { cardIndex = loadCardIndex(await (await fetch("cartas-indice.json")).json()); } catch (e) { cardIndex = null; }
+  try { cardIndex = loadCardIndex(await (await fetch("cartas-indice.json" + self.location.search)).json()); } catch (e) { cardIndex = null; }
   ready = true;
   return { hasIndex: !!cardIndex };
 }
