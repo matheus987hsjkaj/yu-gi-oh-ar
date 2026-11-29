@@ -625,8 +625,8 @@ function identifyCard(idx, rgbaHi, quad) {
 }
 
 // Identificação pela ARTE recortada da carta já achada (cantos da carta: TL, TR, BR, BL). A arte fica numa posição
-// fixa dentro da carta; recortada direto para 320×320 ela fica na MESMA escala e posição das artes do índice, então
-// só contam correspondências que caem quase no mesmo ponto (< 25 px). Funciona com a carta pequena no quadro (celular
+// fixa dentro da carta; recortada direto para 320×320 ela fica na MESMA escala e (quase) posição das artes do índice,
+// então só contam correspondências que concordam num mesmo deslocamento pequeno. Funciona com a carta pequena no quadro (celular
 // longe), em que o recorte da carta inteira dá poucos pontos e o RANSAC monta artes tortas. Testa 0° e 180°
 // (a carta pode estar de cabeça para baixo; deitada ou em pé já vem resolvido pelos eixos da carta).
 const ART_BOX = [0.12, 0.18, 0.88, 0.73];       // arte dentro da carta (frações), medido numa foto real
@@ -643,12 +643,21 @@ function identifyCardArt(idx, rgbaHi, card) {
     cv.warpPerspective(rgbaHi, art, M, new cv.Size(320, 320), cv.INTER_LINEAR); cv.cvtColor(art, g, cv.COLOR_RGBA2GRAY);
     const kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
     idx.orb.detectAndCompute(g, none, kp, des);
+    // O recorte pode sair alguns mm fora do lugar (medida da carta torta): os pontos da carta certa se deslocam TODOS
+    // juntos. Por carta: guarda os deslocamentos (até 70 px) e a nota é o maior grupo que concorda (±20 px).
+    const disp = new Map();
     if (des.rows >= 10) for (const m of lshMatch(idx.lsh, des.data, des.rows)) {
       if (m.trainIdx < 0 || m.distance >= 60) continue;
-      const p = idx.pts[m.trainIdx], k = kp.get(m.queryIdx).pt;
-      if (Math.hypot(p[0] - k.x, p[1] - k.y) >= 25) continue;
-      const ci = idx.owner[m.trainIdx], key = ci + ":" + rot;
-      score.set(key, (score.get(key) || 0) + 1);
+      const p = idx.pts[m.trainIdx], k = kp.get(m.queryIdx).pt, dx = k.x - p[0], dy = k.y - p[1];
+      if (Math.hypot(dx, dy) >= 70) continue;
+      const ci = idx.owner[m.trainIdx];
+      if (!disp.has(ci)) disp.set(ci, []);
+      disp.get(ci).push([dx, dy]);
+    }
+    for (const [ci, d] of disp) {
+      let n = 0;
+      for (const [x, y] of d) { let c = 0; for (const [u, v] of d) if (Math.abs(u - x) < 20 && Math.abs(v - y) < 20) c++; if (c > n) n = c; }
+      score.set(ci + ":" + rot, n);
     }
     [src, dst, M, art, g, kp, des, none].forEach((x) => x.delete());
   }
@@ -731,6 +740,17 @@ function findCardNear(rgba, Hg, gk, gr) {
   return { gk: k, gr: r, th: best.th, s: best.s, l: best.l, def: Math.abs(Math.cos(best.th)) > Math.abs(Math.sin(best.th)) };
 }
 /** Cantos da carta na imagem (para recortar e identificar), ampliados por "grow". */
+// Variações da carta achada para recortar a arte: a medida pode sair inflada por borda clara, sombra ou reflexo de um
+// lado; aí a carta real (59 × 86 mm) encosta num lado do retângulo medido. Devolve: medida, nominal no centro e
+// nominal encostada em cada lado que sobrou mais de 2 mm.
+function cardVariants(card) {
+  const ul = [Math.cos(card.th), Math.sin(card.th)], us = [ul[1], -ul[0]], out = [card, { ...card, s: 59, l: 86 }];
+  const at = (a, b) => ({ ...card, s: 59, l: 86, gk: card.gk + (a * us[0] + b * ul[0]) / PITCH_MM[0], gr: card.gr + (a * us[1] + b * ul[1]) / PITCH_MM[1] });
+  const ds = (card.s - 59) / 2, dl = (card.l - 86) / 2;
+  if (ds > 2) out.push(at(ds, 0), at(-ds, 0));
+  if (dl > 2) out.push(at(0, dl), at(0, -dl));
+  return out;
+}
 function cardQuad(Hg, card, grow) {
   const ul = [Math.cos(card.th), Math.sin(card.th)], us = [ul[1], -ul[0]]   /* sentido horário: senão o recorte sai espelhado e a arte não é reconhecida */, s = (card.s * grow) / 2, l = (card.l * grow) / 2;
   return [[-s, -l], [s, -l], [s, l], [-s, l]].map(([a, b]) => {
@@ -833,4 +853,4 @@ function quadDeform(qa, qb) {
   return Math.max(Math.abs(aa / ab - 1), Math.abs(ratio(qa) / ratio(qb) - 1));
 }
 
-if (typeof module !== "undefined") module.exports = { identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+if (typeof module !== "undefined") module.exports = { cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

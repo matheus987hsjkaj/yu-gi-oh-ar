@@ -18,6 +18,7 @@ export const MODEL_CONFIG = {
   shark_drake_leveiss: { size: 1.0, passcode: 7628844 },                                         // Number C32: Shark Drake LeVeiss
   number101_dark: { size: 1.0, passcode: 12744567 },                                             // Number C101: Silent Honor DARK
   silent_honor_ark: { size: 1.0, passcode: 2419596, aliases: ["silent honor ark"] },            // Number 101: Silent Honor ARK
+  xyz_remora: { size: 1.0, passcode: 43138260 },                                                 // Xyz Remora (precisa estar no índice: tools/card-data/add_cards.py)
 };
 export function sizeOf(id) { return (MODEL_CONFIG[id] && MODEL_CONFIG[id].size) || 1; }
 

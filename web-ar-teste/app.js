@@ -412,16 +412,44 @@ function processFrame() {
   lastFrameForId = m;                         // usado pela identificação de cartas (liberado por ela)
   for (const [k, key] of Object.entries(obs)) {
     const mot = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k];
-    const t = track[k];
+    const t = track[k]; t.mot = mot;
     if (key === t.state) { t.pend = null; t.n = 0; continue; }
     if (mot >= STILL_MAX) { t.pend = null; t.n = 0; continue; }   // algo se mexendo na zona: espera parar
     if (key === t.pend) t.n++; else { t.pend = key; t.n = 1; }
     const need = summonZone(k) ? N_CONFIRM_MONSTER : N_CONFIRM;
     if (t.n >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
   }
+  checkPositions(m);
   if (lastFrameForId === m) { lastFrameForId = null; m.delete(); }
 }
 let lastFrameForId = null;
+
+// Ataque/defesa: girar a carta não muda a ocupação da casa, então nada avisaria a troca. A cada ~0,5 s confere uma
+// casa com monstro (rodízio): carta deitada = DEF, em pé = ATK. Só com a casa parada e 2 leituras iguais seguidas.
+const POS_EVERY_MS = 500, POS_CONFIRM = 2;
+let posTurn = 0, posLast = 0;
+function checkPositions(m) {
+  const now = performance.now();
+  if (!window.AR3D || !lastHg || now - posLast < POS_EVERY_MS) return;
+  const ks = Object.keys(track).filter((k) => summonZone(k) && !PENDULUM.has(k) && track[k].state && track[k].pos);
+  if (!ks.length) return;
+  posLast = now;
+  const k = ks[posTurn++ % ks.length], t = track[k];
+  if (t.mot >= STILL_MAX) { t.posPend = null; t.posN = 0; return; }   // mão mexendo na carta: espera
+  const f = findCardAt(m, k); if (!f) return;
+  const p = f.def ? "DEF" : "ATK";
+  if (p === t.pos) { t.posPend = null; t.posN = 0; return; }
+  if (p === t.posPend) t.posN++; else { t.posPend = p; t.posN = 1; }
+  if (t.posN < POS_CONFIRM) return;
+  t.pos = p; t.posPend = null; t.posN = 0;
+  AR3D.setPosition(k, p);
+  if (cards[k]) {                              // a carta girou: o molde antigo (outra orientação) não serve mais
+    dropCard(k);
+    cards[k] = { fk: f.gk, fr: f.gr, th: f.th, s: f.s, l: f.l, tpl: cardTemplate(m, lastHg, f) };
+    AR3D.setAnchor(k, [f.gk, f.gr]);
+  }
+  setStatus(p === "DEF" ? "Modo de defesa." : "Modo de ataque.", "ok");
+}
 
 // ---------- monstros 3D ----------
 // Identificação: quando uma carta entra numa zona de monstro, recorta a zona em ALTA resolução
@@ -429,7 +457,7 @@ let lastFrameForId = null;
 // reconhecida sem modelo → painel com o nome; não reconhecida → painel "?".
 let cardIndex = null;
 const ID_MIN = 12;                  // pontos mínimos (medido: carta 22–31, zona vazia 0–8)
-const ID_ART_MIN = 8;               // pela arte recortada: carta real 17 pontos, casa vazia até 4 (foto real, 2026-11-28)
+const ID_ART_MIN = 10;              // pela arte recortada: carta real 13–22 pontos (3 posições), casa vazia até 7 (foto real)
 const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 async function loadIndex() {
@@ -466,7 +494,13 @@ function identifyZone(k) {
   const goodArt = (x) => x && x.byArt && x.best.score >= ID_ART_MIN && x.second.score <= x.best.score / 3;
   let r = null;
   if (found) {
-    try { r = identifyCardArt(cardIndex, hi, cardQuad(lastHg, found, 1.0).map(([x, y]) => [x * s, y * s])); } catch (e) { console.error(e); }
+    // a medida da carta pode sair inflada (borda, sombra, reflexo): tenta também o tamanho nominal encostado em cada lado
+    for (const c of cardVariants(found)) {
+      let x = null;
+      try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, c, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
+      if (x && (!r || x.best.score > r.best.score)) r = x;
+      if (goodArt(r)) break;
+    }
     if (!goodArt(r)) r = idBy(cardQuad(lastHg, found, 1.1));
   }
   const byCard = goodArt(r) || good(r);
@@ -481,6 +515,7 @@ function identifyZone(k) {
   const ok = byCard || good(r);
   const id = idState[k] || (idState[k] = { tries: 0 });
   const pos = PENDULUM.has(k) ? "ATK" : found ? (found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada que a casa
+  track[k].pos = pos; track[k].posPend = null; track[k].posN = 0;
   if (ok && PENDULUM.has(k) && !isPendulumCard(r.best.passcode)) {
     track[k].card = r.best;
     setStatus(`${r.best.name} na Zona do Pêndulo: não é carta de Pêndulo, nenhum monstro.`, "warn");
@@ -500,15 +535,19 @@ function identifyZone(k) {
     setStatus("Não reconheci a carta" + (r && r.best ? ` (melhor palpite: ${r.best.name}, ${r.best.score} pontos)` : "") + ".", "warn");
   }
 }
+// A carta perto da zona k no quadro m (ou null se não achou / está longe demais: é de outra zona).
+function findCardAt(m, k) {
+  const z = reg.zones[k];
+  let f = null;
+  try { f = findCardNear(m, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
+  return f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) <= 55 ? f : null;
+}
 // Ataque/defesa pela própria carta (deitada = DEF), ou null se ela não foi achada perto da zona.
 function cardPosition(k) {
   if (!lastHg || !reg) return null;
-  const z = reg.zones[k], lo = grabFrame();
-  let f = null;
-  try { f = findCardNear(lo, lastHg, z.k, z.rr); } catch (e) { console.error(e); }
+  const lo = grabFrame(), f = findCardAt(lo, k);
   lo.delete();
-  if (!f || Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) return null;
-  return f.def ? "DEF" : "ATK";
+  return f ? (f.def ? "DEF" : "ATK") : null;
 }
 // Zonas onde aparecem monstros: as 5 de Monstro e as 2 do Pêndulo (pontas da fileira de magias).
 const PENDULUM = new Set(["ST_1", "ST_5"]);
@@ -521,8 +560,8 @@ function onZoneChange(k, old, now) {
     idState[k] = { tries: 0 };
     if (cardIndex) setTimeout(() => identifyZone(k), 0);
     else if (!PENDULUM.has(k)) { const fb = $("model-pick").value; if (fb) AR3D.summon(k, fb, now); else AR3D.summonLabel(k, "?", now, "índice de cartas não carregado"); }
-  } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; dropCard(k); AR3D.remove(k); }
-  else if (old && now && !PENDULUM.has(k)) AR3D.setPosition(k, cardPosition(k) || now);
+  } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; track[k].pos = null; dropCard(k); AR3D.remove(k); }
+  else if (old && now && !PENDULUM.has(k)) { const p = cardPosition(k) || now; track[k].pos = p; AR3D.setPosition(k, p); }
   for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;
 }
 $("btn-attack").addEventListener("click", () => window.AR3D && AR3D.action("Attack"));
