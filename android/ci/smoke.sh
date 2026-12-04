@@ -27,9 +27,12 @@ adb exec-out screencap -p > tela_ar.png
 tap "Câmeras"
 sleep 5
 adb exec-out screencap -p > tela_cam.png
-for b in "Câmera 0" "Câmera 1" "Zoom mínimo" "Zoom 1x" "Copiar dados"; do tap "$b"; done
+for b in "Câmera 0" "Câmera 1" "Zoom mínimo" "Zoom 1x" "AR: lente 1" "Copiar dados"; do tap "$b"; done
 adb exec-out screencap -p > tela_cam2.png
 tap "Voltar ao AR"
-alive "voltou ao AR"
+sleep 20; alive "voltou ao AR (lente trocada: página recarrega)"
+tap "Abrir a câmera"
+sleep 15; alive "abriu a câmera do app"
+adb exec-out screencap -p > tela_ar2.png
 adb logcat -d > logcat-full.txt
 grep -E "FATAL EXCEPTION|AndroidRuntime|chromium.*Uncaught|Console" logcat-full.txt | head -300 > logcat.txt || true

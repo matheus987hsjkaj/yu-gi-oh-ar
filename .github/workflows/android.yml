@@ -47,5 +47,5 @@ jobs:
         run: |
           gh release delete android-teste -y --cleanup-tag || true
           files="build.log"
-          for f in yugioh-ar-teste.apk smoke.txt logcat.txt tela_ar.png tela_cam.png tela_cam2.png; do [ -f "$f" ] && files="$files $f"; done
+          for f in yugioh-ar-teste.apk smoke.txt logcat.txt tela_ar.png tela_cam.png tela_cam2.png tela_ar2.png; do [ -f "$f" ] && files="$files $f"; done
           gh release create android-teste $files --prerelease --target "$GITHUB_SHA" --title "App Android (teste)" --notes "Build ${GITHUB_SHA::7}"
