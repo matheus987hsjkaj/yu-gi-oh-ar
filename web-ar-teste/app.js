@@ -325,7 +325,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.11.2");
+const vision = new Worker("vision-worker.js?v=1.12");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -440,7 +440,7 @@ function updateShownPose() {
 
 // Ataque/defesa: girar a carta não muda a ocupação da casa, então nada avisaria a troca. A cada ~0,5 s confere uma
 // casa com monstro (rodízio): carta deitada = DEF, em pé = ATK. Só com a casa parada e 2 leituras iguais seguidas.
-const POS_EVERY_MS = 500, POS_CONFIRM = 2;
+const POS_EVERY_MS = 250, POS_CONFIRM = 2, GONE_CONFIRM = 3;
 let posTurn = 0, posLast = 0;
 function checkPositions() {
   const now = performance.now();
@@ -449,14 +449,22 @@ function checkPositions() {
   if (!ks.length) return;
   posLast = now;
   const k = ks[posTurn++ % ks.length], t = track[k];
-  if (t.mot >= STILL_MAX) { t.posPend = null; t.posN = 0; return; }   // mão mexendo na carta: espera
+  if (t.mot >= 3 * STILL_MAX) return;                       // mão bem em cima da carta: espera (celular mexendo não impede)
   vision.postMessage({ type: "findCard", k, purpose: "pos" });
 }
 const posWaiters = {};
 function onFoundCard(m) {
   const k = m.k, w = posWaiters[k];
   if (w) { delete posWaiters[k]; w(m.found); return; }
-  const t = track[k], f = m.found; if (!f || !t || !t.state || !t.pos) return;
+  const t = track[k], f = m.found; if (!t || !t.state || !t.pos) return;
+  // sem carta na casa (pela diferença com a casa vazia) em 3 conferências seguidas: tiraram a carta → monstro sai.
+  // Antes só a leitura da casa tirava o monstro, e ela espera a imagem parar (com o celular na mão demorava muito).
+  if (!f) {
+    t.goneN = (t.goneN || 0) + 1;
+    if (t.goneN >= GONE_CONFIRM) { const old = t.state; t.state = null; t.pend = null; t.goneN = 0; onZoneChange(k, old, null); setStatus("Carta retirada.", "ok"); }
+    return;
+  }
+  t.goneN = 0;
   const p = f.def ? "DEF" : "ATK";
   if (p === t.pos) { t.posPend = null; t.posN = 0; return; }
   if (p === t.posPend) t.posN++; else { t.posPend = p; t.posN = 1; }
@@ -478,7 +486,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.11.2")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.12")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }

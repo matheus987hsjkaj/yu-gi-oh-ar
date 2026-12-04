@@ -4,7 +4,8 @@ Uso, na raiz do repositório (precisa de Python 3 com Pillow ou OpenCV, e de Nod
     python tools/card-data/add_cards.py 43138260 [outro passcode ...]
 Para cada passcode: baixa nome/tipo (API do YGOPRODeck) e a arte recortada, reduz para 320 × 320 (mesmo tamanho das
 outras artes do índice), calcula os pontos ORB com o mesmo OpenCV.js do celular (build_art_index.js) e junta ao índice.
-Carta que já está no índice é substituída. Opção --img PASSCODE=arquivo.jpg usa uma imagem local em vez de baixar.
+Carta que já está no índice é substituída. Opção --img PASSCODE=arquivo.jpg usa uma imagem local (só a ARTE, recortada)
+em vez de baixar; com ela, --name PASSCODE="Nome" e --type PASSCODE="Effect Monster" dão nome e tipo.
 """
 import json, os, subprocess, sys, tempfile, urllib.request
 
@@ -36,11 +37,11 @@ def to_rgba_320(data):
 
 
 def main(argv):
-    local, codes = {}, []
+    local, names, ctypes, codes = {}, {}, {}, []
     it = iter(argv)
     for a in it:
-        if a == "--img":
-            k, v = next(it).split("=", 1); local[k] = v
+        if a in ("--img", "--name", "--type"):
+            k, v = next(it).split("=", 1); {"--img": local, "--name": names, "--type": ctypes}[a][k] = v
         else:
             codes.append(a)
     if not codes:
@@ -52,7 +53,7 @@ def main(argv):
     lst, types = [], {}
     for code in codes:
         if code in local:
-            name, ctype, img = f"Carta {code}", None, open(local[code], "rb").read()
+            name, ctype, img = names.get(code, f"Carta {code}"), ctypes.get(code), open(local[code], "rb").read()
         else:
             info = json.loads(get(API.format(code)))["data"][0]
             name, ctype, img = info["name"], info["type"], get(ART.format(code))
@@ -67,8 +68,8 @@ def main(argv):
     new = json.load(open(out))["cards"]
     idx = json.load(open(INDEX, encoding="utf-8"))
     keep = [c for c in idx["cards"] if str(c["passcode"]) not in codes]
-    for c in new:                                   # mesmo formato das entradas existentes (texto)
-        c["art"], c["passcode"] = str(c["art"]), str(c["passcode"])
+    for c in new:                                   # mesmo formato das entradas existentes (número: o app compara com ===)
+        c["art"], c["passcode"] = int(c["art"]), int(c["passcode"])
     idx["cards"] = keep + new
     json.dump(idx, open(INDEX, "w", encoding="utf-8"), separators=(",", ":"))
     t = json.load(open(TYPES, encoding="utf-8"))

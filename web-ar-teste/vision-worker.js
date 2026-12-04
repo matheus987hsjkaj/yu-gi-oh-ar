@@ -159,15 +159,16 @@ const refTop = {}, refFrame = {};
 function findCardAt(k) {
   if (!lastLo || !lastHg) return null;
   const z = reg.zones[k]; let f = null;
-  // 1º pela diferença com a casa vazia do cadastro: o verso de carta impresso em cada casa do tapete tem quase o
-  // tamanho de uma carta e engana a busca por bordas (casa vazia dava "carta em pé"). Bordas só como plano B.
-  if (refTop[k]) try { f = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
-  if (!f) try {
-    f = findCardNear(lastLo, lastHg, z.k, z.rr);
-    // no mesmo lugar e na mesma direção do que já era achado com a casa vazia = o verso impresso, não carta
+  // Bordas (forma exata da carta) quando não é o verso impresso do tapete (mesmo lugar/direção do cadastro = verso);
+  // senão a diferença com a casa vazia do cadastro (acha carta onde a borda falha, mas o contorno sai menos exato).
+  let b = null, d = null;
+  try {
+    b = findCardNear(lastLo, lastHg, z.k, z.rr);
     const p = refFrame[k];
-    if (f && p && f.def === p.def && Math.hypot((f.gk - p.gk) * PITCH_MM[0], (f.gr - p.gr) * PITCH_MM[1]) < 6) f = null;
+    if (b && p && b.def === p.def && Math.hypot((b.gk - p.gk) * PITCH_MM[0], (b.gr - p.gr) * PITCH_MM[1]) < 12) b = null;
   } catch (e) { console.error(e); }
+  if (!b && refTop[k]) try { d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
+  f = b || d;
   if (f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) f = null;
   if (f) lastFound[k] = f;
   return f;
@@ -247,7 +248,7 @@ async function pump() {
       else if (!reg) out = { error: "sem cadastro" };
       else if (msg.type === "frame") out = onFrame(msg);
       else if (msg.type === "identify") out = identify(msg);
-      else if (msg.type === "findCard") { const f = findCardAt(msg.k); out = { k: msg.k, found: f ? { gk: f.gk, gr: f.gr, def: f.def } : null }; }
+      else if (msg.type === "findCard") { const f = findCardAt(msg.k); out = { k: msg.k, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff } : null }; }
       else if (msg.type === "reanchor") { const f = lastFound[msg.k]; if (f && cards[msg.k]) anchorCard(msg.k, f); out = { k: msg.k }; }
       else if (msg.type === "dropCard") { dropCard(msg.k); out = { k: msg.k }; }
       else if (msg.type === "fixedCam") { fixedCam = msg.on; deformRun = null; out = {}; }
