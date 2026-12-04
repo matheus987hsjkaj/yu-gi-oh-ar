@@ -1,19 +1,35 @@
 #!/bin/bash
-# Teste de fumaça no emulador: (1) sem permissão da câmera (aparece o pedido); (2) reinstalado já com a permissão.
+# Teste no emulador: abre o app (tela AR), confere a página e o pedido de câmera; abre a tela "Câmeras" e toca em
+# CADA botão (pelo texto, via uiautomator), conferindo que o app continua vivo depois de cada toque.
 set -x
 APK=yugioh-ar-teste.apk
-adb install -r "$APK"
-adb logcat -c
-adb shell am start -W -n com.ks.yugiohar/.MainActivity
-sleep 10
-adb shell pidof com.ks.yugiohar && echo "VIVO sem permissão" || echo "MORREU sem permissão"
-adb exec-out screencap -p > tela1.png
-adb uninstall com.ks.yugiohar
+PKG=com.ks.yugiohar
+alive() { adb shell pidof $PKG >/dev/null && echo "OK vivo: $1" || echo "FALHA morreu: $1"; }
+tap() {  # toca no 1º elemento cujo texto contém $1
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb pull /sdcard/ui.xml ui.xml >/dev/null
+  xy=$(python3 - "$1" <<'P'
+import re,sys
+s=open("ui.xml",encoding="utf-8").read()
+for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', s):
+    if sys.argv[1] in m.group(1):
+        x1,y1,x2,y2=map(int,m.groups()[1:]); print((x1+x2)//2,(y1+y2)//2); break
+P
+)
+  if [ -z "$xy" ]; then echo "FALHA botão não achado: $1"; return; fi
+  adb shell input tap $xy; sleep 3; alive "botão $1"
+}
 adb install -g "$APK"
-adb shell am start -W -n com.ks.yugiohar/.MainActivity
+adb logcat -c
+adb shell am start -W -n $PKG/.WebArActivity
 sleep 25
-adb shell pidof com.ks.yugiohar && echo "VIVO com permissão" || echo "MORREU com permissão"
-adb exec-out screencap -p > tela2.png
-adb shell input keyevent KEYCODE_BACK
+alive "tela AR"
+adb exec-out screencap -p > tela_ar.png
+tap "Câmeras"
+sleep 5
+adb exec-out screencap -p > tela_cam.png
+for b in "Câmera 0" "Câmera 1" "Zoom mínimo" "Zoom 1x" "Copiar dados"; do tap "$b"; done
+adb exec-out screencap -p > tela_cam2.png
+tap "Voltar ao AR"
+alive "voltou ao AR"
 adb logcat -d > logcat-full.txt
-grep -E "FATAL EXCEPTION|AndroidRuntime|yugiohar|CameraX|Camera2" logcat-full.txt | head -400 > logcat.txt || true
+grep -E "FATAL EXCEPTION|AndroidRuntime|chromium.*Uncaught|Console" logcat-full.txt | head -300 > logcat.txt || true

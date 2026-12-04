@@ -93,6 +93,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val hs = HorizontalScrollView(this).apply { addView(buttons); setBackgroundColor(0x99000000.toInt()) }
         root.addView(hs, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
+        // Android 15 desenha atrás das barras do sistema: afasta os botões delas
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val b = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() or androidx.core.view.WindowInsetsCompat.Type.displayCutout())
+            v.setPadding(b.left, b.top, b.right, b.bottom); insets
+        }
 
         val crash = java.io.File(filesDir, "crash.txt")
         if (crash.exists()) { lastCrash = "ÚLTIMA FALHA:\n" + crash.readText().take(3000) + "\n\n"; crash.delete() }
@@ -209,6 +214,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
     }
 
+    private fun toast(t: String) = android.widget.Toast.makeText(this, t, android.widget.Toast.LENGTH_SHORT).show()
+
     private fun addButton(text: String, onClick: () -> Unit) {
         buttons.addView(Button(this).apply { this.text = text; isAllCaps = false; setOnClickListener { onClick() } })
     }
@@ -220,19 +227,21 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             val c2 = Camera2CameraInfo.from(ci)
             val id = c2.cameraId
             if (c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_BACK) continue
-            addButton("Câmera $id") { bind(selectorFor(id), "id $id") }
+            addButton("Câmera $id") { bind(selectorFor(id), "id $id"); toast("Câmera $id: $current") }
         }
         addButton("Zoom mínimo (0,6x?)") {
             val c = camera ?: return@addButton
             val min = c.cameraInfo.zoomState.value?.minZoomRatio ?: 1f
             c.cameraControl.setZoomRatio(min)
+            toast(if (min < 1f) "Zoom %.2fx (ultrawide)".format(min) else "Esta câmera não desce abaixo de 1x: teste os outros botões Câmera")
         }
-        addButton("Zoom 1x") { camera?.cameraControl?.setZoomRatio(1f) }
+        addButton("Zoom 1x") { camera?.cameraControl?.setZoomRatio(1f); toast("Zoom 1x") }
         addButton("Copiar dados") {
             val cb = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             cb.setPrimaryClip(ClipData.newPlainText("diagnostico", info.text))
+            toast("Dados copiados: cole na conversa")
         }
-        addButton("Abrir AR (site)") { startActivity(Intent(this, WebArActivity::class.java)) }
+        addButton("Voltar ao AR") { finish() }
     }
 
     private val tick = object : Runnable {
@@ -260,4 +269,4 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 }
 
-object BuildConfigInfo { const val VERSION = "0.1" }
+object BuildConfigInfo { const val VERSION = "0.2" }
