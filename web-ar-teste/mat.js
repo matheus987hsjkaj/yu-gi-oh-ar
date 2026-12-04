@@ -432,6 +432,31 @@ function patchMotion(cur, prev) {
   return d / n;
 }
 
+// Ocupação: casa atual contra a casa vazia do cadastro. A comparação pixel a pixel (v1.15) lia como "mudada" 25–35% de
+// toda casa VAZIA nas gravações do Poco (lente 0,6x, 15h09/15h10): a grade cai 3–4 px fora do desenho impresso e o
+// contorno/texto vira "diferença"; com 98% das leituras acima do limite de 0,2, todo quadro era rejeitado e nenhuma
+// carta nova era lida. Agora: imagens suavizadas (Gaussiana σ 3), a menor diferença entre deslocamentos de ±1 px da
+// amostra, só o miolo da casa (6 px de borda fora). Mesmo limite (0,2): nas mesmas gravações, vazias lidas como
+// ocupadas 98% → 3%, cartas reais não detectadas 0,4% (ajustado nessas 2 gravações, mesma cena: reconferir em outras).
+const OCC_SIGMA = 3, OCC_SHIFT = 1, OCC_CROP = 6, OCC_DIFF = 60, OCC_FRAC = 0.2;
+const OCC_KERNEL = (() => { const r = Math.round(OCC_SIGMA * 4), k = []; let s = 0; for (let i = -r; i <= r; i++) { const v = Math.exp(-(i * i) / (2 * OCC_SIGMA * OCC_SIGMA)); k.push(v); s += v; } return k.map((v) => v / s); })();
+const reflect = (i, n) => (i < 0 ? -i : i >= n ? 2 * n - 2 - i : i);
+/** Gaussiana separável (borda espelhada) nos 3 canais de uma amostra RGBA já multiplicada pelo ganho -> Float32Array RGB. */
+function blurRGB(src, gain) {
+  const R = (OCC_KERNEL.length - 1) / 2, tmp = new Float32Array(PW * PH * 3), out = new Float32Array(PW * PH * 3);
+  for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) for (let c = 0; c < 3; c++) {
+    let s = 0; for (let k = -R; k <= R; k++) s += OCC_KERNEL[k + R] * src[(y * PW + reflect(x + k, PW)) * 4 + c];
+    tmp[(y * PW + x) * 3 + c] = s * gain[c];
+  }
+  for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) for (let c = 0; c < 3; c++) {
+    let s = 0; for (let k = -R; k <= R; k++) s += OCC_KERNEL[k + R] * tmp[(reflect(y + k, PH) * PW + x) * 3 + c];
+    out[(y * PW + x) * 3 + c] = s;
+  }
+  return out;
+}
+const emptyBlur = new WeakMap();          // casa vazia suavizada, guardada por objeto (casa nova = objeto novo = recalcula)
+const ONES = [1, 1, 1];
+
 // Compara a casa atual com a casa vazia (ganho de luz estimado nas faixas de cima/baixo).
 function readZone(cur, empty) {
   const band = 4, gain = [0, 0, 0], ref = [0, 0, 0];
@@ -440,15 +465,28 @@ function readZone(cur, empty) {
     for (let x = 0; x < PW; x++) { const i = (y * PW + x) * 4; for (let c = 0; c < 3; c++) { gain[c] += cur[i + c] + 1; ref[c] += empty[i + c] + 1; } }
   }
   const g = gain.map((v, c) => ref[c] / v);
-  let changed = 0, minX = PW, maxX = -1, minY = PH, maxY = -1;
+  let eb = emptyBlur.get(empty); if (!eb) { eb = blurRGB(empty, ONES); emptyBlur.set(empty, eb); }
+  const cb = blurRGB(cur, g);
+  let best = 1;
+  for (let dy = -OCC_SHIFT; dy <= OCC_SHIFT; dy++) for (let dx = -OCC_SHIFT; dx <= OCC_SHIFT; dx++) {
+    let n = 0;
+    for (let y = OCC_CROP; y < PH - OCC_CROP; y++) for (let x = OCC_CROP; x < PW - OCC_CROP; x++) {
+      const a = ((y - dy) * PW + (x - dx)) * 3, b = (y * PW + x) * 3;
+      const d0 = cb[a] - eb[b], d1 = cb[a + 1] - eb[b + 1], d2 = cb[a + 2] - eb[b + 2];
+      if (Math.sqrt(d0 * d0 + d1 * d1 + d2 * d2) > OCC_DIFF) n++;
+    }
+    const f = n / ((PH - 2 * OCC_CROP) * (PW - 2 * OCC_CROP)); if (f < best) best = f;
+  }
+  const frac = best;
+  if (frac < OCC_FRAC) return { occupied: false, frac };
+
+  // ATK/DEF: forma da região mudada (como antes, comparação pixel a pixel; não alterado nem verificado com DEF nos .json)
+  let minX = PW, maxX = -1, minY = PH, maxY = -1;
   for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
     const i = (y * PW + x) * 4;
     let d = 0; for (let c = 0; c < 3; c++) { const v = cur[i + c] * g[c] - empty[i + c]; d += v * v; }
-    if (Math.sqrt(d) > 40) { changed++; if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+    if (Math.sqrt(d) > 40) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
   }
-  const frac = changed / (PW * PH);
-  if (frac < 0.2) return { occupied: false, frac };
-
   const hR = (maxY - minY + 1) / PH, wR = (maxX - minX + 1) / PW;
   return { occupied: true, frac, position: hR / Math.max(wR, 1e-3) < 0.75 ? "DEF" : "ATK" };
 }

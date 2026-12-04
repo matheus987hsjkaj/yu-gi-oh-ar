@@ -339,13 +339,13 @@ const LAT_MS = parseFloat(new URLSearchParams(location.search).get("lat") || "60
 let shownT = 0;
 function watchVideoFrames() {
   if (!video.requestVideoFrameCallback) return;
-  const cb = (now, md) => { shownT = md.captureTime || (md.expectedDisplayTime || now) - LAT_MS; video.requestVideoFrameCallback(cb); };
+  const cb = (now, md) => { shownT = md.captureTime || (md.expectedDisplayTime || now) - LAT_MS; SyncView.pushFrame(shownT); video.requestVideoFrameCallback(cb); };
   video.requestVideoFrameCallback(cb);
 }
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.15.3");
+const vision = new Worker("vision-worker.js?v=1.16");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -362,7 +362,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 let regSent = false;
 function sendRegistration(m, r) {
-  regSent = false; visPose = null; visionBusy = false;
+  regSent = false; visPose = null; visionBusy = false; SyncView.reset();
   const img = new ImageData(new Uint8ClampedArray(m.data), m.cols, m.rows);
   createImageBitmap(img).then((bmp) => {
     const plain = { H: r.H, sPx: r.sPx, lPx: r.lPx, virtual: !!r.virtual, zones: {} };
@@ -404,6 +404,10 @@ async function pumpVision(t) {
 
 // Mesa lisa ou suporte: "Câmera parada" não roda o rastreador; a grade fica exatamente onde foi fixada.
 let fixedCam = store.get("camParada") === "1";
+SyncView.init(video); SyncView.setEnabled(store.get("sync") !== "off");
+function showSync() { $("btn-sync").textContent = "Desenho síncrono: " + (SyncView.isEnabled() ? "ligado" : "desligado"); }
+$("btn-sync").addEventListener("click", () => { SyncView.setEnabled(!SyncView.isEnabled()); store.set("sync", SyncView.isEnabled() ? "on" : "off"); showSync(); });
+showSync();
 function showFixedCam() { $("btn-fixcam").textContent = "Câmera parada: " + (fixedCam ? "ligada" : "desligada"); }
 showFixedCam();
 $("btn-fixcam").addEventListener("click", () => {
@@ -436,6 +440,7 @@ function onVision(m) {
   }
   lastVis = { H: m.H, t: tf };
   visPose = { H: m.H, q: tf };
+  SyncView.pushPose(tf, m.H);
   lastHg = m.Hg;
   readZones = zonesFor(m.H);
   if (m.rejected) return;
@@ -473,15 +478,24 @@ function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg
 // Pose mostrada a cada quadro da tela: última leitura da câmera + giro do celular desde ela (giroscópio).
 function updateShownPose() {
   if (!visPose || !reg) return;
-  const Hg = Gyro.between(visPose.q, frameT(), proc.width, proc.height, applyFov());
-  const Hpred = mul3(Hg, visPose.H);
+  SyncView.setWanted(!headset);
   const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
-  const now = ref.map((p) => apH(Hpred, p));
-  if (!smoothPts) smoothPts = now;
-  // tremor pequeno (ruído da leitura) é suavizado; movimento de verdade passa direto
-  const move = Math.max(...now.map((p, i) => Math.hypot(p[0] - smoothPts[i][0], p[1] - smoothPts[i][1])));
-  const a = Math.min(1, 0.55 + move / 12);
-  smoothPts = smoothPts.map((p, i) => [p[0] + a * (now[i][0] - p[0]), p[1] + a * (now[i][1] - p[1])]);
+  let now;
+  const tShown = SyncView.step();                                 // desenho síncrono: quadro antigo + pose medida para ele
+  if (tShown != null) {
+    const br = SyncView.bracket(tShown), pa = ref.map((p) => apH(br.A, p)), pb = br.B ? ref.map((p) => apH(br.B, p)) : pa;
+    now = pa.map((p, i) => [p[0] + br.a * (pb[i][0] - p[0]), p[1] + br.a * (pb[i][1] - p[1])]);
+    smoothPts = now;                                              // sem suavização extra: ela atrasaria a grade em relação ao quadro
+  } else {
+    const Hg = Gyro.between(visPose.q, frameT(), proc.width, proc.height, applyFov());
+    const Hpred = mul3(Hg, visPose.H);
+    now = ref.map((p) => apH(Hpred, p));
+    if (!smoothPts) smoothPts = now;
+    // tremor pequeno (ruído da leitura) é suavizado; movimento de verdade passa direto
+    const move = Math.max(...now.map((p, i) => Math.hypot(p[0] - smoothPts[i][0], p[1] - smoothPts[i][1])));
+    const a = Math.min(1, 0.55 + move / 12);
+    smoothPts = smoothPts.map((p, i) => [p[0] + a * (now[i][0] - p[0]), p[1] + a * (now[i][1] - p[1])]);
+  }
   const s = cv.matFromArray(4, 1, cv.CV_32FC2, ref.flat()), d = cv.matFromArray(4, 1, cv.CV_32FC2, smoothPts.flat());
   const M = cv.getPerspectiveTransform(s, d); Hcur = Array.from(M.data64F); s.delete(); d.delete(); M.delete();
   curZones = {};
@@ -540,7 +554,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.15.3")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.16")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
