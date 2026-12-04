@@ -1,0 +1,35 @@
+name: android-apk
+on:
+  push:
+    branches: [wip-android]
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Compilar APK
+        working-directory: android
+        run: |
+          set -o pipefail
+          gradle --no-daemon assembleDebug 2>&1 | tee ../build.log
+      - name: Publicar APK e log (release android-teste)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete android-teste -y --cleanup-tag || true
+          files="build.log"
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          if [ -f "$apk" ]; then cp "$apk" yugioh-ar-teste.apk; files="yugioh-ar-teste.apk build.log"; fi
+          gh release create android-teste $files --prerelease --target "$GITHUB_SHA" --title "App Android (teste)" --notes "Build ${GITHUB_SHA::7}"
