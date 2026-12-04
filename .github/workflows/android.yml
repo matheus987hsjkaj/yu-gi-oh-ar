@@ -23,6 +23,23 @@ jobs:
         run: |
           set -o pipefail
           gradle --no-daemon assembleDebug 2>&1 | tee ../build.log
+      - name: Preparar APK
+        if: always()
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk yugioh-ar-teste.apk || true
+      - name: Ativar KVM (emulador)
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Abrir o app no emulador (Android 14)
+        continue-on-error: true
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
+          script: bash android/ci/smoke.sh > smoke.txt 2>&1
       - name: Publicar APK e log (release android-teste)
         if: always()
         env:
@@ -30,6 +47,5 @@ jobs:
         run: |
           gh release delete android-teste -y --cleanup-tag || true
           files="build.log"
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
-          if [ -f "$apk" ]; then cp "$apk" yugioh-ar-teste.apk; files="yugioh-ar-teste.apk build.log"; fi
+          for f in yugioh-ar-teste.apk smoke.txt logcat.txt tela1.png tela2.png; do [ -f "$f" ] && files="$files $f"; done
           gh release create android-teste $files --prerelease --target "$GITHUB_SHA" --title "App Android (teste)" --notes "Build ${GITHUB_SHA::7}"

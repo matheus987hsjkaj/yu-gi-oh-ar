@@ -7,6 +7,7 @@
     <uses-feature android:name="android.hardware.camera.ar" android:required="false" />
 
     <application
+        android:name=".App"
         android:label="Yu-Gi-Oh AR (teste)"
         android:theme="@style/Theme.AppCompat.NoActionBar"
         android:hardwareAccelerated="true">

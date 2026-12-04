@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private var fps = 0.0
     private var current = "-"
     private var camList = ""
+    private var lastCrash = ""
     private var gyroN = 0L
     private var rotN = 0L
     private var lastGyroN = 0L
@@ -93,8 +94,10 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         root.addView(hs, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
         setContentView(root)
 
-        camList = listCameras()
-        info.text = camList
+        val crash = java.io.File(filesDir, "crash.txt")
+        if (crash.exists()) { lastCrash = "ÚLTIMA FALHA:\n" + crash.readText().take(3000) + "\n\n"; crash.delete() }
+        camList = try { listCameras() } catch (e: Exception) { "Erro ao listar câmeras: $e\n" }
+        info.text = lastCrash + camList
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
@@ -247,6 +250,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                 append("Giroscópio: ${"%.0f".format(gyroHz)} Hz · rotação: ${"%.0f".format(rotHz)} Hz\n")
                 append("Memória do app: Java ${(rt.totalMemory() - rt.freeMemory()) / 1048576} MB · nativa ${Debug.getNativeHeapAllocatedSize() / 1048576} MB · livre no aparelho ${mi.availMem / 1048576} MB\n\n")
                 append(camList)
+                append(lastCrash)
             }
             ui.postDelayed(this, 1000)
         }
