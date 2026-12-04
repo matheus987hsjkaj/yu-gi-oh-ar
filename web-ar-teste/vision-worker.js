@@ -12,7 +12,7 @@
 importScripts("lib/opencv-4.10.0.js", "mat.js" + self.location.search);   // mesma versão do worker (cache do celular)
 
 const WEAK_INLIERS = 40, HOLD_PX = 4, DEFORM_MAX = 0.6, DEFORM_CONFIRM = 5, MAX_SIMULTANEOUS = 6;
-const ORB_EVERY = 15, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5;
+const ORB_EVERY = 15, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5, RELOC_INLIERS = 40;
 const ID_MIN = 12, ID_ART_MIN = 10;
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
@@ -92,7 +92,7 @@ function flowStep(gray, W, H, Hgyro) {
 // Contra a deriva (erros pequenos de quadro a quadro somando): a cada REF_EVERY leituras, o quadro do CADASTRO é
 // entortado para a posição estimada agora e o fluxo óptico mede quanto ainda falta. Mesma perspectiva dos dois
 // lados, então o fluxo acha bem; a correção é absoluta (não acumula).
-let refGray = null, failN = 0;
+let refGray = null, failN = 0, lastZn = null;
 const REF_EVERY = 3, REF_MAX_PX = 60;
 function refAlign(gray, Htrack) {
   if (!refGray || reg.virtual) return null;
@@ -100,6 +100,9 @@ function refAlign(gray, Htrack) {
   cv.warpPerspective(refGray, warped, Hm, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0)); Hm.delete();
   const p0 = regPts.map((p) => apH(Htrack, p)).filter((p) => p[0] > 8 && p[1] > 8 && p[0] < W - 8 && p[1] < H - 8);
   let f = null; try { f = flowTrack(warped, gray, p0, null); } catch (e) { console.error(e); }
+  // Conferência ABSOLUTA da pose: correlação (ZNCC) entre o cadastro entortado para a pose e o quadro atual, em 1/4 do
+  // tamanho. Pose certa = alta; grade no lugar errado/deslocada = baixa. Só mede (zn); quem decide é proposeTracking.
+  try { const a = new cv.Mat(), b = new cv.Mat(), r = new cv.Mat(); cv.resize(warped, a, new cv.Size(W >> 2, H >> 2), 0, 0, cv.INTER_AREA); cv.resize(gray, b, new cv.Size(W >> 2, H >> 2), 0, 0, cv.INTER_AREA); cv.matchTemplate(a, b, r, cv.TM_CCOEFF_NORMED); lastZn = r.data32F[0]; a.delete(); b.delete(); r.delete(); } catch (e) { lastZn = null; }
   warped.delete();
   if (!f) return null;
   const Hn = mul3(f.H, Htrack);
@@ -121,14 +124,18 @@ function proposeTracking(m, gray, Hgyro) {
   T.flow = performance.now() - t0; T.orb = 0; t0 = performance.now();
   if (r) failN = 0; else failN++;
   // ORB é caro no celular: a cada ORB_EVERY quadros, ou a cada 4 enquanto estiver perdido
-  if ((!r && failN % 4 === 1) || frameN % ORB_EVERY === 0) {
-    const o = trackFrame(tracker, m);
-    if (o && (!r || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) r = o;   // posição absoluta corrige a deriva
+  let reloc = false;
+  if (!r || frameN % ORB_EVERY === 0) {                 // perdido: ORB em TODO quadro (antes 1 a cada 4 + 5 confirmações = 4 s com a grade no lugar errado)
+    const o = trackFrame(tracker, m, failN > 0 ? 3 : 0);
+    if (o && (!r || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) { reloc = !r; r = o; }   // posição absoluta corrige a deriva
     else if (o) acceptKey(tracker, o, false);
     T.orb = performance.now() - t0;
   }
   if (r && lastHtrack && !r.flow && r.inliers < WEAK_INLIERS && cornerMove(r.H, lastHtrack) < HOLD_PX) { acceptKey(tracker, r, false); r = null; }
-  if (r && lastHtrack && !deformOk(r.H)) { acceptKey(tracker, r, false); r = null; }
+  // Posição ABSOLUTA (ORB contra o cadastro/quadros-chave) de quem estava perdido vale sozinha, sem a comparação com a
+  // pose antiga (que já não vale nada): basta ser um tapete plausível (poseOk) e ter pontos suficientes.
+  if (r && reloc && r.inliers >= RELOC_INLIERS && poseOk(r.H)) deformRun = null;
+  else if (r && lastHtrack && !deformOk(r.H)) { acceptKey(tracker, r, false); r = null; }
   if (!r) { if (!lastHtrack) return null; r = { H: lastHtrack, inliers: 0, held: true, pending: null }; }
   r.Htrack = r.H;
   const list = Object.values(cards);                // cartas reconhecidas = marcos fixos na mesa
@@ -171,7 +178,7 @@ function onFrame(msg) {
   // Só troca o quadro de partida do fluxo quando a pose dele foi medida. Se a grade ficou "parada" (rastreio falhou),
   // o quadro novo não combina com a pose antiga e o fluxo seguinte partiria de pontos errados (grade deslocada de vez).
   if (prop.r.held && !fixedCam) gray.delete(); else { if (prevGray) prevGray.delete(); prevGray = gray; }
-  return { ok: true, rejected, H: prop.r.H, Hg: lastHg, obs: rejected ? {} : obs, mot, held: !!prop.r.held, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
+  return { ok: true, rejected, H: prop.r.H, Hg: lastHg, obs: rejected ? {} : obs, mot, held: !!prop.r.held, lostN: failN, zn: lastZn, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
 }
 
 // ---------------------------------------------------------------- cartas
@@ -247,7 +254,7 @@ function register(msg) {
     try { refFrame[k] = findCardNear(m, reg.H, z.k, z.rr); } catch (e) { refFrame[k] = null; }
   }
   if (tracker) freeTracker(tracker);
-  tracker = makeTracker(m);
+  tracker = makeTracker(m, reg.virtual ? null : { center: apH(reg.H, [3, 0.5]), hfov: HFOV_DEG });
   buildRegPts();
   if (prevGray) prevGray.delete(); prevGray = new cv.Mat(); cv.cvtColor(m, prevGray, cv.COLOR_RGBA2GRAY);
   if (refGray) refGray.delete(); refGray = prevGray.clone();

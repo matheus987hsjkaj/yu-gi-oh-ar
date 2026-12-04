@@ -332,7 +332,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.14.1");
+const vision = new Worker("vision-worker.js?v=1.14.2");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -382,10 +382,10 @@ $("btn-fixcam").addEventListener("click", () => {
   setStatus(fixedCam ? "Câmera parada: a grade não se mexe mais. Desligue se for mover o celular." : "Câmera parada desligada: a grade volta a seguir o tapete.", "ok");
 });
 
-let rejected = 0, lastVis = null;
+let rejected = 0, lastVis = null, heldRun = 0, trackLost = false;
 function onVision(m) {
   const tf = vision.lastT;
-  if (Diag.on && Diag.frames.length) { const f = Diag.frames[Diag.frames.length - 1]; if (!f.res) f.res = { ok: m.ok, H: m.H, held: m.held, flow: m.flow, inliers: m.inliers, rejected: m.rejected, T: m.T, obs: m.obs }; }
+  if (Diag.on && Diag.frames.length) { const f = Diag.frames[Diag.frames.length - 1]; if (!f.res) f.res = { ok: m.ok, H: m.H, held: m.held, flow: m.flow, inliers: m.inliers, rejected: m.rejected, lostN: m.lostN, zn: m.zn, T: m.T, obs: m.obs }; }
   if (!m.ok) {
     lost++;
     if (lost >= 3) setStatus("Perdi o tapete de vista — aponte a câmera de volta para a sua metade.", "warn");
@@ -396,6 +396,9 @@ function onVision(m) {
     if (++rejected >= 12) setStatus("Imagem tremida/escura: segure o celular mais firme para ler as cartas.", "warn");
   } else rejected = 0;
   lastSentT = tf;
+  heldRun = !fixedCam && m.held ? heldRun + 1 : 0;                // pose não medida neste quadro
+  const lostNow = heldRun >= HELD_DIM;
+  if (lostNow !== trackLost) { trackLost = lostNow; if (window.AR3D) AR3D.setDim(trackLost); }
   // conferência do giroscópio: a previsão desde a leitura anterior tem que chegar mais perto que "não mexer"
   if (lastVis && !m.held && !m.rejected) {
     const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
@@ -416,12 +419,21 @@ function onVision(m) {
     const need = summonZone(k) ? 400 : 250;
     if (t.n >= 2 && performance.now() - t.pendT >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
   }
+  // Remoção rápida: a leitura da casa diz "vazia" para uma casa com monstro -> confere já se há carta (diferença com a casa
+  // vazia), sem esperar o rodízio de checkPositions (5 monstros = 1,25 s por casa). Mão se mexendo na casa: espera.
+  const tNow = performance.now();
+  for (const [k, key] of Object.entries(m.obs)) {
+    const t = track[k];
+    if (key != null) { t.goneN = 0; continue; }
+    if (t.state && t.pos && summonZone(k) && !(t.mot >= STILL_MAX) && tNow - (t.goneAsk || 0) > 120) { t.goneAsk = tNow; vision.postMessage({ type: "findCard", k, purpose: "gone" }); }
+  }
   checkPositions();
   const nowT = performance.now(); fps = 0.8 * fps + 0.2 * (1000 / Math.max(PROC_MS, nowT - (onVision.lastT || nowT - 1000))); onVision.lastT = nowT;
-  if (lost < 3 && (!onVision.lastMsg || nowT - onVision.lastMsg > 1000)) {
+  if (trackLost) setStatus("Rastreio perdido: recuperando o tapete… (aponte para o campo)", "warn");
+  else if (lost < 3 && (!onVision.lastMsg || nowT - onVision.lastMsg > 1000)) {
     onVision.lastMsg = nowT;
     const ms = m.T ? Math.round((m.T.track || 0) + (m.T.zones || 0) + (m.T.img || 0)) : 0;
-    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · visão ${ms} ms · ${m.flow ? "fluxo" : m.held ? "parado" : "ORB"} · ${Gyro.active() ? "giroscópio" : "SEM giroscópio: " + Gyro.why()}${fixedCam ? " · câmera parada" : ""}`, "ok");
+    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · visão ${ms} ms · ${m.flow ? "fluxo" : m.held ? "parado" : "ORB"}${m.zn != null ? " (ajuste " + Math.round(m.zn * 100) + "%)" : ""} · ${Gyro.active() ? "giroscópio" : "SEM giroscópio: " + Gyro.why()}${fixedCam ? " · câmera parada" : ""}`, "ok");
   }
 }
 function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
@@ -447,7 +459,7 @@ function updateShownPose() {
 
 // Ataque/defesa: girar a carta não muda a ocupação da casa, então nada avisaria a troca. A cada ~0,5 s confere uma
 // casa com monstro (rodízio): carta deitada = DEF, em pé = ATK. Só com a casa parada e 2 leituras iguais seguidas.
-const POS_EVERY_MS = 250, POS_CONFIRM = 2, GONE_CONFIRM = 3;
+const POS_EVERY_MS = 250, POS_CONFIRM = 2, GONE_CONFIRM = 2, HELD_DIM = 3;
 let posTurn = 0, posLast = 0;
 function checkPositions() {
   const now = performance.now();
@@ -493,7 +505,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.14.1")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.14.2")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -547,7 +559,7 @@ function onZoneChange(k, old, now) {
     if (idState[k]) clearTimeout(idState[k].timer);
     idState[k] = { tries: 0 };
     identifyZone(k);
-  } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; track[k].pos = null; dropCard(k); AR3D.remove(k); }
+  } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; track[k].pos = null; dropCard(k); AR3D.remove(k, true); }   // some NA HORA (sem a animação Destroy: ficava segundos na tela)
   else if (old && now && !PENDULUM.has(k)) cardPosition(k).then((p) => { p = p || now; if (track[k].state) { track[k].pos = p; AR3D.setPosition(k, p); } });
   for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;
 }
@@ -639,7 +651,7 @@ function loop(t) {
   if (headset) drawHeadset();
   const W = overlay.clientWidth, H = overlay.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
   if (overlay.width !== Math.round(W * dpr)) { overlay.width = Math.round(W * dpr); overlay.height = Math.round(H * dpr); }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.clearRect(0, 0, W, H);
   if (vf && cvReady && proc.width) {
     const vm = viewMap(), { H } = vfH();
     ctx.lineWidth = 2;
@@ -658,6 +670,7 @@ function loop(t) {
   const vm = viewMap();
   for (const [k, z] of Object.entries(curZones)) {
     if (showZones) {
+      ctx.globalAlpha = trackLost ? 0.3 : 1;
       const q = z.quad.map((p) => P(vm, p));
       ctx.strokeStyle = track[k].state ? "rgba(61,220,132,0.9)" : "rgba(61,220,132,0.35)"; ctx.lineWidth = 1.5;
       ctx.beginPath(); q.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.stroke();

@@ -1,5 +1,7 @@
 /* Banco de teste do rastreio (reproduzível, sem celular).
- * Uso: node tools/ar-bench/bench.js FOTO_DO_TAPETE_VAZIO.jpg [pasta web-ar-teste] [--fps 6] [--seg 50] [--quadros out.json]
+ * Uso: node tools/ar-bench/bench.js FOTO_DO_TAPETE_VAZIO.jpg [pasta web-ar-teste] [--fps 6] [--seg 50] [--vel 1] [--quadros out.json]
+ *   --salto T:daz:del:dd[:dur]  salto brusco da câmera no instante T (levantar/girar rápido); mede quadros até recuperar
+ *   --oclusao T:dur             cobre o tapete (mão/sombra) de T por dur s
  * A foto (tapete vazio, sua metade inteira) vira uma textura plana em mm. Uma câmera virtual (FOV 68°, 800 × 450) anda
  * em volta dela: azimute ±20°, elevação 40–60°, distância 35–55 cm, tremor de mão, giro e inclinação, borrão de
  * movimento e ruído. Cada quadro passa pelo vision-worker.js de verdade (o mesmo do celular), com o cadastro feito
@@ -40,11 +42,15 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
   const f = W / 2 / Math.tan((HFOV * Math.PI) / 360), K = [f, 0, W / 2, 0, f, H / 2, 0, 0, 1];
   const n3 = (v) => { const l = Math.hypot(...v); return v.map((x) => x / l); }, cr = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const D = Math.PI / 180, C = [3 * pX, 0.4 * pY, 0];
+  // --salto T:daz:del:dd  (+ opcional :dur) = a câmera dá um salto de uma vez (levantar/girar rápido) no instante T (s), por
+  // dur segundos (padrão: fica); --oclusao T:dur cobre o tapete com um retângulo escuro (mão/sombra) de T por dur s
+  const SALTO = opt("--salto") ? opt("--salto").split(":").map(Number) : null, OCL = opt("--oclusao") ? opt("--oclusao").split(":").map(Number) : null;
   function pose(t) {
-    t *= VEL;
-    const az = (20 * Math.sin((2 * Math.PI * t) / 20) + 2.5 * Math.sin((2 * Math.PI * t) / 1.3)) * D;
-    const el = (50 + 10 * Math.sin((2 * Math.PI * t) / 13) + 1.5 * Math.sin((2 * Math.PI * t) / 0.9)) * D;
-    const d = 450 + 100 * Math.sin((2 * Math.PI * t) / 17), roll = 2 * Math.sin((2 * Math.PI * t) / 5) * D;
+    const tj = t; t *= VEL;
+    const jump = SALTO && tj >= SALTO[0] && (!SALTO[4] || tj < SALTO[0] + SALTO[4]) ? SALTO : null;
+    const az = (20 * Math.sin((2 * Math.PI * t) / 20) + 2.5 * Math.sin((2 * Math.PI * t) / 1.3) + (jump ? jump[1] : 0)) * D;
+    const el = (50 + 10 * Math.sin((2 * Math.PI * t) / 13) + 1.5 * Math.sin((2 * Math.PI * t) / 0.9) + (jump ? jump[2] : 0)) * D;
+    const d = 450 + 100 * Math.sin((2 * Math.PI * t) / 17) + (jump ? jump[3] : 0), roll = 2 * Math.sin((2 * Math.PI * t) / 5) * D;
     const tg = [C[0] + 15 * Math.sin(t / 2.1), C[1] + 10 * Math.sin(t / 3.3), 0];
     const P = [tg[0] + d * Math.sin(az) * Math.cos(el), tg[1] + d * Math.cos(az) * Math.cos(el), -d * Math.sin(el)];
     const z = n3(tg.map((x, i) => x - P[i])); let x = n3(cr(z, [0, 0, -1])); let y = cr(z, x);
@@ -63,6 +69,7 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
         for (let s = -L; s <= L; s++) k.floatPtr(Math.round(L + s * uy), Math.round(L + s * ux))[0] = 1;
         const k2 = new cv.Mat(); k.convertTo(k2, -1, 1 / cv.countNonZero(k)); cv.filter2D(fr, fr, -1, k2); k.delete(); k2.delete(); }
     }
+    if (OCL && t >= OCL[0] && t < OCL[0] + OCL[1]) cv.rectangle(fr, new cv.Point(Math.round(W * 0.15), Math.round(H * 0.25)), new cv.Point(Math.round(W * 0.85), Math.round(H * 0.95)), new cv.Scalar(30, 28, 26, 255), -1);
     const g = 1 + 0.08 * Math.sin(t / 3.7);                // luz mudando + ruído
     const d = fr.data; for (let i = 0; i < d.length; i += 4) { const nz = (rnd() - 0.5) * 10; d[i] = Math.min(255, Math.max(0, d[i] * g + nz)); d[i + 1] = Math.min(255, Math.max(0, d[i + 1] * g + nz)); d[i + 2] = Math.min(255, Math.max(0, d[i + 2] * g + nz)); }
     return { fr, Gt };
@@ -77,11 +84,13 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
   const errMM = (Hg, Gt) => { const Gi = inv3h(Gt); return MON.map(([k, r]) => { const p = applyH(Hg, k, r), g = applyH(Gi, p[0], p[1]); return [(g[0] - k) * pX, (g[1] - r) * pY]; }); };
   const e0 = errMM(reg.H, first.Gt), regErr = Math.max(...e0.map((v) => Math.hypot(...v)));
   // ---- vídeo
+  const TT = {};
   let shownHg = reg.H, prevGt0 = first.Gt, rej = 0, prev = first.Gt, lost = 0, held = 0, n = 0, ms = 0; const E = [], J = []; let lastE = null; const frames = [];
   for (let i = 1; i <= FPS * SEG; i++) {
     const t = i / FPS, { fr, Gt } = render(t, prev); prev = Gt;
     const states = {}; for (const k of Object.keys(plain.zones)) states[k] = null;
     const t0 = performance.now(); const res = await send({ type: "frame", bmp: bmpOf(fr), Hgyro: null, states }); ms += performance.now() - t0; n++;
+    if (res && res.T) for (const k in res.T) TT[k] = (TT[k] || 0) + res.T[k];
     // o que aparece na tela: a última pose recebida (quadro perdido/descartado = grade parada enquanto a câmera anda)
     const ok = res && res.ok && !res.rejected && res.Hg;      // v1.12 e antes: quadro "rejeitado" não trazia pose
     if (!ok && !(res && res.Hg)) lost++;
@@ -89,12 +98,15 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
     if (res && res.held) held++; if (res && res.rejected) rej++;
     const e = errMM(shown, Gt), m = Math.max(...e.map((v) => Math.hypot(...v)));
     E.push(m); if (lastE) J.push(Math.max(...e.map((v, j) => Math.hypot(v[0] - lastE[j][0], v[1] - lastE[j][1])))); lastE = e;
-    frames.push({ i, m: +m.toFixed(1), held: !!(res && res.held), flow: !!(res && res.flow), rej: !!(res && res.rejected), mov: +Math.hypot(...[0, 1].map((j) => applyH(Gt, 3, 0.5)[j] - applyH(prevGt0, 3, 0.5)[j])).toFixed(0), inl: res && res.inliers }); prevGt0 = Gt;
+    frames.push({ i, m: +m.toFixed(1), held: !!(res && res.held), flow: !!(res && res.flow), rej: !!(res && res.rejected), mov: +Math.hypot(...[0, 1].map((j) => applyH(Gt, 3, 0.5)[j] - applyH(prevGt0, 3, 0.5)[j])).toFixed(0), inl: res && res.inliers, zn: res && res.zn != null ? +res.zn.toFixed(2) : null }); prevGt0 = Gt;
   }
   const avg = (a) => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length), p95 = (a) => [...a].sort((x, y) => x - y)[Math.floor(0.95 * (a.length - 1))] || 0;
   const q = Math.floor(E.length / 5);
+  const T0 = SALTO ? SALTO[0] : OCL ? OCL[0] + OCL[1] : null; let rec = null, worst = 0, after = 0;
+  if (T0 != null) { const i0 = Math.round(T0 * FPS); for (let i = i0; i < E.length; i++) { worst = Math.max(worst, E[i]); if (rec == null && E[i] < 15) rec = i - i0; } after = avg(E.slice(Math.min(E.length - 1, i0 + 8 * FPS))); }
   const res = { versao: path.basename(DIR), passo_mm: [pX.toFixed(1), pY.toFixed(1)], cadastro_mm: +regErr.toFixed(1), erro_medio_mm: +avg(E).toFixed(1), erro_p95_mm: +p95(E).toFixed(1), erro_max_mm: +Math.max(...E).toFixed(1),
-    tremor_medio_mm: +avg(J).toFixed(2), tremor_p95_mm: +p95(J).toFixed(2), deriva_mm: +(avg(E.slice(-q)) - avg(E.slice(0, q))).toFixed(1), perdidos: lost, parados: held, casas_ignoradas: rej, quadros: n, ms_quadro: +(ms / n).toFixed(0) };
+    tremor_medio_mm: +avg(J).toFixed(2), tremor_p95_mm: +p95(J).toFixed(2), deriva_mm: +(avg(E.slice(-q)) - avg(E.slice(0, q))).toFixed(1), perdidos: lost, parados: held, casas_ignoradas: rej, quadros: n, ms_quadro: +(ms / n).toFixed(0), ...(T0 != null ? { quadros_ate_recuperar: rec, erro_max_apos_evento_mm: +worst.toFixed(0), erro_medio_8s_depois_mm: +after.toFixed(1) } : {}) };
+  res.T_medio_ms = Object.fromEntries(Object.entries(TT).map(([k, v]) => [k, +(v / n).toFixed(1)]));
   console.log(JSON.stringify(res));
   if (opt("--quadros")) fs.writeFileSync(opt("--quadros"), JSON.stringify(frames));
   process.exit(0);

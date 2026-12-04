@@ -86,7 +86,7 @@ const Gyro = (() => {
   }
   function check() { /* substituída por calibrate() */ }
   function screenDeg() { return (screen.orientation && screen.orientation.angle) || window.orientation || 0; }
-  const stats = { rel: 0, abs: 0, nulos: 0 }; let src = null, rec = null;
+  const stats = { rel: 0, abs: 0, nulos: 0, gen: 0 }; let src = null, rec = null;
   function start() {
     if (listening || typeof window === "undefined" || typeof DeviceOrientationEvent === "undefined") return;
     listening = true;
@@ -104,13 +104,45 @@ const Gyro = (() => {
     };
     window.addEventListener("deviceorientation", on("rel"));
     window.addEventListener("deviceorientationabsolute", on("abs"));
+    setTimeout(startGeneric, 1500);                               // sem dados dos eventos: tenta a Generic Sensor API
+  }
+  // Plano B: Generic Sensor API (RelativeOrientationSensor). Alguns navegadores/ajustes só entregam "vazio" nos eventos
+  // deviceorientation mas liberam esta via (outra permissão). O quaternion (device -> terra, Euler ZXY) é o mesmo da
+  // deviceorientation (conferido no Chrome com sensor emulado: alpha 30, beta 60, gamma 10 = mesmo quaternion):
+  // convertido de volta para alpha/beta/gamma e entregue ao mesmo caminho.
+  function eulerFromQuat(q) {
+    const [x, y, z, w] = q;
+    const r01 = 2 * (x * y - z * w), r11 = 1 - 2 * (x * x + z * z), r21 = 2 * (y * z + x * w), r20 = 2 * (x * z - y * w), r22 = 1 - 2 * (x * x + y * y);
+    let a = Math.atan2(-r01, r11) / D; if (a < 0) a += 360;
+    return [a, Math.asin(Math.max(-1, Math.min(1, r21))) / D, Math.atan2(-r20, r22) / D];
+  }
+  let generic = null;
+  function startGeneric() {
+    if (generic || hist.length) return;
+    const C = typeof RelativeOrientationSensor !== "undefined" ? RelativeOrientationSensor : typeof AbsoluteOrientationSensor !== "undefined" ? AbsoluteOrientationSensor : null;
+    if (!C) { generic = "indisponível"; return; }
+    try {
+      const sn = new C({ frequency: 60, referenceFrame: "device" });
+      generic = "iniciando";
+      sn.onreading = () => {
+        if (!sn.quaternion) return;
+        generic = "ok"; if (!src) src = "generic";
+        const [a, b, g] = eulerFromQuat(Array.from(sn.quaternion)), t = performance.now();
+        stats.gen++;
+        if (rec) rec.push([Math.round(t), "gen", a, b, g, screenDeg()]);
+        hist.push({ t, q: cameraQuat(a, b, g, screenDeg()) });
+        while (hist.length > 2 && t - hist[0].t > 3000) hist.shift();
+      };
+      sn.onerror = (e) => { generic = "erro " + (e.error && e.error.name) + (e.error && e.error.message ? ": " + e.error.message : ""); };
+      sn.start();
+    } catch (e) { generic = "erro " + e.name + ": " + e.message; }
   }
   // Conferência automática: a previsão do giroscópio tem que chegar mais perto da posição medida pela câmera do
   // que "não mexer". Se, com movimento de verdade, ela errar mais na maioria das vezes, o giroscópio é desligado
   // (sensor com eixos trocados neste aparelho, por exemplo).
 
   // motivo para o status: sem dados do sensor (navegador bloqueou) ou desligado pela conferência
-  function why() { return !hist.length ? (stats.rel + stats.abs ? `sensor manda vazio (${stats.rel + stats.abs} eventos, ${stats.nulos} vazios)` : "nenhum evento do sensor") : !enabled ? `calibrando (${samples.length}/10 leituras com movimento${ratio != null ? `, erro ${Math.round(ratio * 100)}% do parado` : ""})` : ""; }
-  return { start, why, calibrate, record: (on) => { const r = rec; rec = on ? [] : null; return r; }, variant: () => ({ ...cur, ratio }), stats, source: () => src, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
+  function why() { return !hist.length ? (stats.rel + stats.abs ? `sensor manda vazio (${stats.rel + stats.abs} eventos, ${stats.nulos} vazios)` : "nenhum evento do sensor") + (generic ? ` · Sensor API: ${generic}` : "") : !enabled ? `calibrando (${samples.length}/10 leituras com movimento${ratio != null ? `, erro ${Math.round(ratio * 100)}% do parado` : ""})` : ""; }
+  return { start, why, startGeneric, eulerFromQuat, generic: () => generic, calibrate, record: (on) => { const r = rec; rec = on ? [] : null; return r; }, variant: () => ({ ...cur, ratio }), stats, source: () => src, qAt, rotH, between, cameraQuat, check, active: () => enabled && hist.length > 1, _hist: hist, _setEnabled: (v) => { enabled = v; } };
 })();
 if (typeof module !== "undefined") module.exports = Gyro;

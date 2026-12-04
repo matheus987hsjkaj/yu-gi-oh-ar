@@ -456,11 +456,11 @@ function grayOf(rgba, w) {
 let TRACK_W = 480, TRACK_FEATS = 700;   // leve o bastante para o celular (medido: ver relatório 12)
 const MAX_KEYS = 6;
 
-function describe(tr, rgba) {
-  const g = grayOf(rgba, TRACK_W), kp = new cv.KeyPointVector(), des = new cv.Mat(), none = new cv.Mat();
+function describe(tr, rgba, mask) {
+  const g = grayOf(rgba, TRACK_W), kp = new cv.KeyPointVector(), des = new cv.Mat(), none = mask || new cv.Mat();
   tr.orb.detectAndCompute(g, none, kp, des);
   const pts = []; for (let i = 0; i < kp.size(); i++) { const p = kp.get(i).pt; pts.push([p.x * tr.k, p.y * tr.k]); }
-  g.delete(); none.delete(); kp.delete();
+  g.delete(); if (!mask) none.delete(); kp.delete();
   return { des, pts };
 }
 function matchH(tr, a, b) {           // homografia a -> b (pixels de processamento) ou null
@@ -484,15 +484,42 @@ function matchH(tr, a, b) {           // homografia a -> b (pixels de processame
 
 /** Rastreador: o quadro do cadastro + "quadros-chave" de outros ângulos, cada um com a sua homografia
  *  conhecida em relação ao cadastro. Olhando de lado, o quadro atual casa com o quadro-chave mais parecido. */
-function makeTracker(rgba) {
-  const tr = { orb: new cv.ORB(TRACK_FEATS), k: rgba.cols / TRACK_W, matcher: new cv.BFMatcher(cv.NORM_HAMMING, false), keys: [] };
+// Vistas SINTÉTICAS do cadastro: o ORB não casa o quadro atual com o cadastro quando a câmera muda muito de ângulo/
+// distância de uma vez (levantar o celular, girar rápido) e o rastreio fica perdido. O cadastro é entortado por giros
+// de câmera (yaw/pitch/zoom) em volta do centro do campo; cada vista vira uma chave permanente com a homografia
+// conhecida (cadastro -> vista). Só são usadas quando perdido (ver trackFrame).
+const SYN_VIEWS = [[-35, 0, 1], [35, 0, 1], [0, -20, 1], [0, 20, 1], [-25, -15, 0.75], [25, -15, 0.75], [-25, 15, 0.75], [25, 15, 0.75], [0, 0, 0.6]];
+function makeSynthKeys(tr, rgba, hfovDeg, center) {
+  const W = rgba.cols, Hh = rgba.rows, D = Math.PI / 180, f = (W / 2) / Math.tan((hfovDeg * D) / 2), cx = W / 2, cy = Hh / 2;
+  const K = [f, 0, cx, 0, f, cy, 0, 0, 1], Ki = [1 / f, 0, -cx / f, 0, 1 / f, -cy / f, 0, 0, 1];
+  const white = new cv.Mat(Hh, W, cv.CV_8UC1, new cv.Scalar(255));
+  tr.syn = []; tr.synIdx = 0;
+  for (const [yaw, pitch, zoom] of SYN_VIEWS) {
+    const a = yaw * D, b = pitch * D, cA = Math.cos(a), sA = Math.sin(a), cB = Math.cos(b), sB = Math.sin(b);
+    const Ry = [cA, 0, sA, 0, 1, 0, -sA, 0, cA], Rx = [1, 0, 0, 0, cB, -sB, 0, sB, cB];
+    const T = [1, 0, cx - center[0], 0, 1, cy - center[1], 0, 0, 1], Z = [zoom, 0, cx * (1 - zoom), 0, zoom, cy * (1 - zoom), 0, 0, 1];
+    const G = mul3(Z, mul3(K, mul3(mul3(Rx, Ry), mul3(Ki, T))));        // pixel do cadastro -> pixel da vista
+    const Gm = cv.matFromArray(3, 3, cv.CV_64F, G), img = new cv.Mat(), msk = new cv.Mat(), msk2 = new cv.Mat();
+    cv.warpPerspective(rgba, img, Gm, new cv.Size(W, Hh), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0, 0, 0, 255));
+    cv.warpPerspective(white, msk, Gm, new cv.Size(W, Hh), cv.INTER_NEAREST, cv.BORDER_CONSTANT, new cv.Scalar(0));
+    cv.resize(msk, msk2, new cv.Size(TRACK_W, Math.round((Hh * TRACK_W) / W)), 0, 0, cv.INTER_NEAREST);
+    cv.erode(msk2, msk2, cv.Mat.ones(9, 9, cv.CV_8U));
+    const d = describe(tr, img, msk2);
+    if (d.des.rows >= 40) tr.syn.push({ ...d, H: G, syn: true }); else d.des.delete();
+    [Gm, img, msk, msk2].forEach((m) => m.delete());
+  }
+  white.delete();
+}
+function makeTracker(rgba, opts) {
+  const tr = { orb: new cv.ORB(TRACK_FEATS), k: rgba.cols / TRACK_W, matcher: new cv.BFMatcher(cv.NORM_HAMMING, false), keys: [], syn: [], synIdx: 0 };
   const d = describe(tr, rgba);
   tr.ref = { ...d, H: [1, 0, 0, 0, 1, 0, 0, 0, 1] };
   tr.refCount = d.pts.length;
   tr.des = d.des;                      // compatibilidade (liberação de memória no app)
+  if (opts && opts.center) { try { makeSynthKeys(tr, rgba, opts.hfov || 68, opts.center); } catch (e) { console.error("vistas sintéticas", e); } }
   return tr;
 }
-function trackFrame(tr, rgba) {
+function trackFrame(tr, rgba, maxSyn) {
   const cur = describe(tr, rgba);
   let best = null;
   const tryKey = (key) => {
@@ -502,6 +529,10 @@ function trackFrame(tr, rgba) {
   };
   tryKey(tr.ref);
   if (!best || best.inliers < 80) for (let i = tr.keys.length - 1; i >= 0 && (!best || best.inliers < 80); i--) tryKey(tr.keys[i]);
+  // perdido (nada casou): tenta as vistas sintéticas, algumas por quadro em rodízio (cada comparação custa no celular)
+  if ((!best || best.inliers < 40) && maxSyn && tr.syn && tr.syn.length) {
+    for (let n = 0; n < maxSyn && (!best || best.inliers < 60); n++) tryKey(tr.syn[tr.synIdx++ % tr.syn.length]);
+  }
   // Quadro-chave candidato: só vira chave depois que o app CONFERIR que a posição está certa (acceptKey).
   const wantKey = best && best.inliers < 80 && best.inliers >= 40;
   if (!best) { cur.des.delete(); return null; }
@@ -514,7 +545,7 @@ function acceptKey(tr, res, ok) {
   else res.pending.des.delete();
   res.pending = null;
 }
-function freeTracker(tr) { tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
+function freeTracker(tr) { tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); for (const k of tr.syn || []) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
 
 // ---------------------------------------------------------------- rastreio por fluxo óptico (Lucas-Kanade)
 // Segue de um quadro para o seguinte os pontos dados (cantos das molduras + cantos fortes do tapete). p1init: onde

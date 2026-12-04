@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.14.1";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.14.2";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -224,7 +224,11 @@ const LOOPS = new Set(["Idle", "Defense_Idle"]);
 function hasDefense(slot) { return !!(slot.actions && slot.actions.Defense); }
 function restName(slot) { return slot.position === "DEF" && slot.actions.Defense_Idle ? "Defense_Idle" : "Idle"; }
 function rest(slot, fade) { play(slot, restName(slot), fade); }
-function faceFor(slot) { slot.root.rotation.y = Math.PI + (slot.position === "DEF" && !hasDefense(slot) ? Math.PI / 2 : 0); }
+// Defesa = carta deitada: o monstro também fica de LADO (90°), com ou sem a animação Defense (antes só sem ela, e a
+// guarda de frente para o jogador parecia "em pé").
+function faceFor(slot) { slot.root.rotation.y = Math.PI + (slot.position === "DEF" ? Math.PI / 2 : 0); }
+/** Rastreio perdido: monstros esmaecidos (a pose mostrada é velha) em vez de parados no lugar errado como se valessem. */
+export function setDim(on) { if (canvas) canvas.style.opacity = on ? "0.25" : "1"; }
 
 function play(slot, name, fade = 0.12) {
   const a = slot.actions && slot.actions[name]; if (!a) return false;
@@ -365,3 +369,6 @@ export function initXR(onFrame) {
 export function setGridXR(zones, pxM, pzM) { grid = { zones, pxM, pzM }; board.visible = true; }
 /** Modo XR: pose do tabuleiro no mundo (matriz 4×4 em colunas, como XRRigidTransform.matrix). */
 export function setBoardMatrix(m) { board.matrix.fromArray(m); board.matrixWorldNeedsUpdate = true; }
+
+/** Diagnóstico/testes: estado do monstro da zona (rotação em Y, posição, animação). */
+export function slotInfo(key) { const s = live[key]; return s ? { rotY: s.root.rotation.y, position: s.position, clip: s.active ? s.active.getClip().name : null, dying: !!s.dying } : null; }
