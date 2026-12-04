@@ -112,8 +112,11 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     override fun onResume() {
         super.onResume()
         val sm = getSystemService(SENSOR_SERVICE) as SensorManager
-        sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST) }
-        sm.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST) }
+        for (type in intArrayOf(Sensor.TYPE_GYROSCOPE, Sensor.TYPE_GAME_ROTATION_VECTOR)) {
+            val s = sm.getDefaultSensor(type) ?: continue
+            try { sm.registerListener(this, s, SensorManager.SENSOR_DELAY_FASTEST) }
+            catch (e: SecurityException) { sm.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME) }
+        }
         ui.post(tick)
     }
 
