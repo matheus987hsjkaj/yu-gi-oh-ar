@@ -291,12 +291,28 @@ function identify(msg) {
     else if (sF > 0) { topDir = [ul[0], ul[1]]; if (!goodArt(r) && !good(r)) r = rF; }
     topScores = { sN: Math.round(sN), sF: Math.round(sF) };
   }
+  // Só no diagnóstico: o que a identificação "viu" (recorte cinza da casa em alta resolução) e a carta achada, própria ou da vizinha.
+  let dbg = null;
+  if (msg.dbg) try {
+    const zq = zonesFor(mul3(lastHg, inv3(reg.H)))[k].quad.map(([x, y]) => [x * s, y * s]);
+    const xs = zq.map((p) => p[0]), ys = zq.map((p) => p[1]);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
+    const x1 = Math.min(hi.cols, Math.ceil(Math.max(...xs))), y1 = Math.min(hi.rows, Math.ceil(Math.max(...ys)));
+    if (x1 - x0 > 8 && y1 - y0 > 8) {
+      const roi = hi.roi(new cv.Rect(x0, y0, x1 - x0, y1 - y0)), g = new cv.Mat(), sm = new cv.Mat();
+      cv.cvtColor(roi, g, cv.COLOR_RGBA2GRAY); const sc = 140 / g.cols; cv.resize(g, sm, new cv.Size(140, Math.max(8, Math.round(g.rows * sc))));
+      let bin = ""; for (let i = 0; i < sm.data.length; i++) bin += String.fromCharCode(sm.data[i]);
+      dbg = { w: sm.cols, h: sm.rows, box: [x0, y0, x1, y1], hiW: hi.cols, gray64: btoa(bin) };
+      roi.delete(); g.delete(); sm.delete();
+    }
+  } catch (e) { console.error(e); }
   hi.delete();
   const byCard = !!found && (goodArt(r) || good(r));
   if (byCard) anchorCard(k, found);
   const ok = byCard || (good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
   return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
-    found: found ? { gk: found.gk, gr: found.gr, def: found.def } : null, topDir, topScores };
+    found: found ? { gk: found.gk, gr: found.gr, def: found.def } : null, topDir, topScores,
+    near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg };
 }
 
 // ---------------------------------------------------------------- mensagens

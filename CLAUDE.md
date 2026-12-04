@@ -127,3 +127,7 @@
 - Medido: EXTRA_MZ_1 invocou (Number 4: Stealth Kragen) e modelo ficou pronto em ~0,9 s sem cache. Mas remover ainda era instantâneo (`AR3D.remove(k,true)` em onZoneChange): corrigido, agora toca Destroy; summon durante a saída troca na hora (teste headless ok).
 - Medido: ids falhas (score 0) em ST_1/ST_5/MONSTER_4 com `found` deslocado ~+0,2 a +0,3 casa; o único id ok (Xyz Armor Fortress, 69) tinha deslocamento ~0. Hipótese não confirmada: erro de pose desloca o recorte.
 - Medido: intervalos entre poses no navegador v1.18 chegaram a 2,7 s (D de sync até 700 ms); APK v1.17 máx 1,06 s. Sem rAF do APK ainda.
+
+## v1.20 (diagnósticos 20h30, navegador v1.18)
+- Medido: aparecer demora por identificação, não por GLB (modelo pronto em 0,1–0,9 s): MONSTER_3 falhou 4 tentativas (score 0, found null/deslocado), MONSTER_2 ok na 3ª tentativa (score 9→35), scores aceitos 18–35. ST_1..ST_5 leem "ocupada" no começo e gastam 8 identificações inúteis (score 0) antes de sumirem.
+- Offline com quadros 800 px do diagnóstico não dá para reproduzir identify (score 0 em tudo): diagnóstico agora guarda `near` (carta achada, própria ou da vizinha), `topScores` e `crop` (cinza 140 px da casa em alta resolução, base64) nas primeiras 14 identificações. Decodificar: gray64 → w×h bytes.

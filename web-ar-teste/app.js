@@ -293,7 +293,7 @@ $("btn-menu").addEventListener("click", () => setMenu($("panel").hidden));
 $("btn-zones").addEventListener("click", () => { showZones = !showZones; $("btn-zones").textContent = "Zonas: " + (showZones ? "ligadas" : "desligadas"); });
 // Gravação de diagnóstico: o que a visão recebeu (quadros de 800 px), o que respondeu, o cadastro e o sensor de
 // orientação, num arquivo .json para reproduzir no PC exatamente o que aconteceu no celular.
-const Diag = { on: false, reg: null, frames: [], ids: [], events: [], raf: [], t0: 0 };
+const Diag = { on: false, reg: null, frames: [], ids: [], events: [], raf: [], crops: 0, t0: 0 };
 // Travamentos: tarefas longas da página (> 50 ms) e intervalo entre quadros da tela; vão no .json para comparar app × navegador
 const LongTasks = [];
 try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { LongTasks.push([Math.round(e.startTime), Math.round(e.duration)]); if (LongTasks.length > 600) LongTasks.shift(); } }).observe({ entryTypes: ["longtask"] }); } catch (e) { /* sem suporte */ }
@@ -314,7 +314,7 @@ const AR_PLATFORM = { xr: false, ios: /iPhone|iPad|iPod/.test(navigator.userAgen
 })();
 $("btn-rec").addEventListener("click", () => {
   if (Diag.on) return;
-  Diag.on = true; Diag.frames = []; Diag.ids = []; Diag.events = []; Diag.raf = []; Diag.t0 = performance.now(); Gyro.record(true);
+  Diag.on = true; Diag.frames = []; Diag.ids = []; Diag.events = []; Diag.raf = []; Diag.crops = 0; Diag.t0 = performance.now(); Gyro.record(true);
   $("btn-rec").textContent = "Gravando… mexa como no jogo";
   setTimeout(() => {
     Diag.on = false; const gyro = Gyro.record(false);
@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.19");
+const vision = new Worker("vision-worker.js?v=1.20");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -565,7 +565,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.19")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.20")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -574,10 +574,10 @@ async function identifyZone(k) {
   let bmp;
   try { bmp = await createImageBitmap(video); } catch (e) { return; }
   if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "identificar", k });
-  vision.postMessage({ type: "identify", k, bmp }, [bmp]);
+  vision.postMessage({ type: "identify", k, bmp, dbg: Diag.on && Diag.crops < 14 }, [bmp]);
 }
 function onIdentified(m) {
-  if (Diag.on) Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found });
+  if (Diag.on) { Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found, near: m.near, topScores: m.topScores, crop: m.dbg || undefined }); if (m.dbg) Diag.crops++; }
   const k = m.k, st = track[k] && track[k].state;
   if (!st) return;                                             // a carta saiu enquanto identificava
   if (m.error) console.warn("identificação:", m.error);
