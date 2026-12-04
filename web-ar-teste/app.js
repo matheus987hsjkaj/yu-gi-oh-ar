@@ -41,8 +41,20 @@ const HFOV_ULTRA = 100;             // grande-angular 0.6x (estimativa)
 let stream = null, loopStarted = false;
 const store = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 
+let nativeFov = 0;                  // > 0: câmera do app (FOV medido pelo Camera2 da lente aberta)
 async function openCamera(deviceId) {
   if (stream) for (const t of stream.getTracks()) t.stop();
+  if (!deviceId && typeof NativeCam !== "undefined" && NativeCam.has()) {
+    try {
+      stream = await NativeCam.start();
+      video.srcObject = stream; await video.play();
+      camReady = true; nativeFov = NativeCam.fov();
+      $("lens-box").hidden = true; $("zoom-box").hidden = true; $("cam-pick").hidden = true;
+      applyFov();
+      setStatus("Câmera do app: " + NativeCam.info(), "ok");
+      return;
+    } catch (e) { nativeFov = 0; console.warn("câmera do app", e); setStatus("Câmera do app falhou (" + e.message + "); usando a do navegador.", "warn"); }
+  }
   const video_c = deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: "environment" } };
   stream = await navigator.mediaDevices.getUserMedia({ video: { ...video_c, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false });
   video.srcObject = stream; await video.play();
@@ -76,7 +88,7 @@ async function refreshCameraUI() {
 function showZoom() { $("zoom-val").textContent = Number($("cam-zoom").value).toFixed(1) + "x"; }
 function applyFov() {
   const z = $("zoom-box").hidden ? 1 : Number($("cam-zoom").value) || 1;
-  const base = $("cam-lens").value === "ultra" ? HFOV_ULTRA : HFOV_MAIN;
+  const base = nativeFov || ($("cam-lens").value === "ultra" ? HFOV_ULTRA : HFOV_MAIN);
   // zoom muda a distância focal: tan(fov/2) / zoom
   const fov = (2 * Math.atan(Math.tan((base * Math.PI) / 360) / z) * 180) / Math.PI;
   if (window.AR3D && AR3D.setHFOV) AR3D.setHFOV(fov);
@@ -333,7 +345,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.15.2");
+const vision = new Worker("vision-worker.js?v=1.15.3");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -356,7 +368,7 @@ function sendRegistration(m, r) {
     const plain = { H: r.H, sPx: r.sPx, lPx: r.lPx, virtual: !!r.virtual, zones: {} };
     for (const [k, z] of Object.entries(r.zones)) plain.zones[k] = { k: z.k, rr: z.rr, quad: z.quad, center: z.center };
     try { Diag.reg = { jpg: diagJpeg(bmp, bmp.width, bmp.height), reg: plain, t: performance.now() }; } catch (e) { /* só diagnóstico */ }
-    vision.postMessage({ type: "register", bmp, reg: plain, pitch: PITCH_MM }, [bmp]);
+    vision.postMessage({ type: "register", bmp, reg: plain, pitch: PITCH_MM, hfov: applyFov() }, [bmp]);
     vision.postMessage({ type: "fixedCam", on: fixedCam });
   });
 }
@@ -528,7 +540,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.15.2")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.15.3")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }

@@ -42,7 +42,7 @@ function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg
 // K⁻¹·H (em mm) têm o mesmo tamanho e são perpendiculares, de QUALQUER ângulo. Grade torta/espelhada quebra isso.
 // Compara com o próprio cadastro (absorve erro de FOV do aparelho). Antes a guarda comparava com o quadro anterior
 // (área/proporção ≤ 15%) e travava a grade sempre que o celular aproximava, afastava ou girava rápido.
-const HFOV_DEG = 68;
+let HFOV_DEG = 68;                 // campo de visão da lente em uso (vem do app no cadastro)
 function shapeOf(Htrack, W, Hh) {
   const f = W / 2 / Math.tan((HFOV_DEG * Math.PI) / 360), Ki = [1 / f, 0, -W / 2 / f, 0, 1 / f, -Hh / 2 / f, 0, 0, 1];
   const M = mul3(Ki, mul3(mul3(Htrack, reg.H), [1 / PITCH_MM[0], 0, 0, 0, 1 / PITCH_MM[1], 0, 0, 0, 1]));
@@ -273,7 +273,7 @@ async function init() {
 }
 function register(msg) {
   const m = bitmapToMat(msg.bmp);
-  reg = msg.reg; setPitchMM(msg.pitch);
+  reg = msg.reg; setPitchMM(msg.pitch); if (msg.hfov > 20 && msg.hfov < 130) HFOV_DEG = msg.hfov;
   for (const k of Object.keys(cards)) dropCard(k);
   gOff = [0, 0]; deformRun = null; frameN = 0; lastHtrack = I3; lastHg = mul3(I3, reg.H);
   empty = {}; for (const k in lastPatch) delete lastPatch[k];
@@ -306,7 +306,9 @@ function scanInit(msg) {
     if (cardIndex && !reg.virtual) for (const [k, z] of Object.entries(reg.zones)) {
       if (!/^MONSTER_/.test(k)) continue;
       let f = null; try { f = findCardNear(lastLo, lastHg, z.k, z.rr); } catch (e) { /* sem borda */ }
-      if (!f) { dbg.push(k + ':sem borda'); continue; }
+      // sem borda (pouco contraste, reflexo): tenta a carta no tamanho nominal no centro da casa; a arte decide
+      // (casas vazias dão no máximo 7 pontos nas fotos medidas; o aceite exige 10 e 3× o 2º)
+      if (!f) f = { gk: z.k, gr: z.rr, th: Math.PI / 2, s: 59, l: 86, def: false, nominal: true };
       if (Math.abs(f.gk - z.k) > 0.5 || Math.abs(f.gr - z.rr) > 0.5) { dbg.push(k + ':carta da vizinha'); continue; }
       if (Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) { dbg.push(k + ':longe'); continue; }
       let r = null;
