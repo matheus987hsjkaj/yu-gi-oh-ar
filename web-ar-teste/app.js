@@ -283,6 +283,13 @@ $("btn-zones").addEventListener("click", () => { showZones = !showZones; $("btn-
 // orientação, num arquivo .json para reproduzir no PC exatamente o que aconteceu no celular.
 const Diag = { on: false, reg: null, frames: [], ids: [], t0: 0 };
 const diagJpeg = (src, w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(src, 0, 0, w, h); return c.toDataURL("image/jpeg", 0.6); };
+// Plataforma: com ARCore (Android) o navegador oferece WebXR "immersive-ar" → mostra o modo XR. Sem ARCore e no
+// iPhone (o Safari não tem WebXR AR; ARKit não é acessível pela web) fica o rastreio próprio, que é o mesmo em todos.
+const AR_PLATFORM = { xr: false, ios: /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) };
+(async () => {
+  try { AR_PLATFORM.xr = !!(navigator.xr && (await navigator.xr.isSessionSupported("immersive-ar"))); } catch (e) { AR_PLATFORM.xr = false; }
+  const a = $("xr-link"); if (a) a.style.display = AR_PLATFORM.xr ? "" : "none";
+})();
 $("btn-rec").addEventListener("click", () => {
   if (Diag.on) return;
   Diag.on = true; Diag.frames = []; Diag.ids = []; Diag.t0 = performance.now(); Gyro.record(true);
@@ -325,7 +332,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.13");
+const vision = new Worker("vision-worker.js?v=1.14");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -486,7 +493,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.13")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.14")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -512,7 +519,7 @@ function onIdentified(m) {
     track[k].card = r.best;
     // pelo passcode da configuração; senão, um modelo carregado com o nome da carta ("Bahamut_Shark.glb" → bahamut_shark)
     const byName = r.best.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
-    const model = modelForPasscode(r.best.passcode) || (AR3D.hasModel(byName) ? byName : null);
+    const model = AR3D.modelForCard(r.best.passcode) || modelForPasscode(r.best.passcode) || (AR3D.hasModel(byName) ? byName : null);
     if (model) AR3D.summon(k, model, pos);
     else AR3D.summonLabel(k, r.best.name, pos, "sem modelo 3D ainda");
     setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");

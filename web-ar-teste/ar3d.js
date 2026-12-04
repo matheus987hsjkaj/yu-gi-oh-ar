@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.13";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.14";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -17,7 +17,36 @@ const CARD_L_M = 0.086, BASE_FOOT = 1.0, MAX_H_M = 0.09;   // pé ≈ compriment
 let sizeFactor = parseFloat(new URLSearchParams(location.search).get("tam") || "1");
 const params = new URLSearchParams(location.search);
 let HFOV = parseFloat(params.get("fov") || "68");
-const MODEL_BASE = params.get("modelos") || "../content/modelos-teste/";
+const MODEL_BASE = params.get("modelos") || "modelos/";
+// Biblioteca do site (modelos/lista.json, mantida por tools/models/add_models.py). Cada modelo só é baixado quando a
+// carta dele aparece, e fica guardado no aparelho (Cache Storage): nas próximas vezes abre sem baixar de novo.
+// A chave do cache inclui o hash do arquivo, então um modelo atualizado no site é baixado uma vez de novo.
+const LIB = {}, LIB_PC = {}, CACHE_NAME = "yugioh-ar-modelos";
+export async function loadLibrary(ver) {
+  try {
+    const list = await (await fetch(MODEL_BASE + "lista.json?v=" + (ver || Date.now()))).json();
+    for (const m of list.modelos) {
+      LIB[m.id] = m; if (m.passcode) LIB_PC[m.passcode] = m.id;
+      if (!MODELS.find((x) => x.id === m.id)) MODELS.push({ id: m.id, name: m.carta || m.id.replace(/[_-]+/g, " ") });
+    }
+    // apaga do aparelho versões antigas que saíram da lista
+    if (self.caches) caches.open(CACHE_NAME).then(async (c) => { const ok = new Set(Object.values(LIB).map(libUrl)); for (const r of await c.keys()) if (!ok.has(new URL(r.url).pathname + new URL(r.url).search) && !ok.has(r.url)) c.delete(r); }).catch(() => {});
+    return list.modelos.length;
+  } catch (e) { console.warn("biblioteca de modelos", e); return 0; }
+}
+const libUrl = (m) => new URL(MODEL_BASE + m.arquivo + "?h=" + m.hash, location.href).href;
+export function modelForCard(passcode) { return LIB_PC[passcode] || null; }
+/** Quantos modelos da biblioteca já estão guardados no aparelho. */
+export async function cachedCount() { try { const c = await caches.open(CACHE_NAME); const k = new Set((await c.keys()).map((r) => r.url)); return Object.values(LIB).filter((m) => k.has(libUrl(m))).length; } catch (e) { return 0; } }
+async function libBuffer(m) {
+  const url = libUrl(m);
+  try {
+    const c = await caches.open(CACHE_NAME);
+    let r = await c.match(url);
+    if (!r) { r = await fetch(url); if (!r.ok) throw new Error(r.status); await c.put(url, r.clone()); }
+    return await r.arrayBuffer();
+  } catch (e) { const r = await fetch(url); if (!r.ok) throw new Error("modelo " + m.id + ": " + r.status); return r.arrayBuffer(); }
+}
 export const MODELS = [
   { id: "big_jaws", name: "Surfacing Big Jaws" },
   { id: "buzzsaw_shark", name: "Buzzsaw Shark" },
@@ -44,12 +73,12 @@ export function init(canvasEl) {
   camera.matrixAutoUpdate = false;
   clock = new THREE.Clock();
   renderer.setAnimationLoop(tick);
-  for (const m of MODELS) preload(m.id).catch(() => {});
 }
 
 function preload(id) {
   if (!cache[id]) {
-    const p = loader.loadAsync(MODEL_BASE + id + ".glb");
+    const m = LIB[id];
+    const p = m ? libBuffer(m).then((buf) => loader.parseAsync(buf, MODEL_BASE)) : loader.loadAsync(MODEL_BASE + id + ".glb");
     p.catch(() => { if (cache[id] === p) delete cache[id]; });   // modelo não publicado: tudo bem, pode vir do aparelho
     cache[id] = p;
   }
@@ -58,7 +87,7 @@ function preload(id) {
 
 /** Modelos escolhidos pelo jogador no próprio aparelho (não saem do celular). Devolve os ids. */
 /** Já existe modelo carregado com esse id? */
-export function hasModel(id) { return !!cache[id]; }
+export function hasModel(id) { return !!cache[id] || !!LIB[id]; }
 
 export function addFiles(files) {
   const ids = [];
@@ -330,7 +359,6 @@ export function initXR(onFrame) {
     const drawn = frame && onFrame ? onFrame(t, frame) : false;
     if (!drawn) renderer.render(scene, camera);
   });
-  for (const m of MODELS) preload(m.id).catch(() => {});
   return { renderer, scene, THREE };
 }
 /** Modo XR: zonas em metros no tabuleiro ({key: {k, rr, x, z}}; x para a direita, z para o jogador). */

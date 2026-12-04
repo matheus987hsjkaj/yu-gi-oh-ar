@@ -1,0 +1,148 @@
+{
+ "modelos": [
+  {
+   "id": "abyss_shark",
+   "arquivo": "abyss_shark.glb",
+   "passcode": 61496006,
+   "carta": "Abyss Shark",
+   "bytes": 5232048,
+   "hash": "a2211d057d"
+  },
+  {
+   "id": "bahamut_shark",
+   "arquivo": "bahamut_shark.glb",
+   "passcode": 440556,
+   "carta": "Bahamut Shark",
+   "bytes": 2269172,
+   "hash": "b2c5540dca"
+  },
+  {
+   "id": "big_jaws",
+   "arquivo": "big_jaws.glb",
+   "passcode": 55697723,
+   "carta": "Surfacing Big Jaws",
+   "bytes": 3438676,
+   "hash": "29c6b338a4"
+  },
+  {
+   "id": "buzzsaw_shark",
+   "arquivo": "buzzsaw_shark.glb",
+   "passcode": 7150545,
+   "carta": "Buzzsaw Shark",
+   "bytes": 6177132,
+   "hash": "2627e69ce5"
+  },
+  {
+   "id": "cristal_shark",
+   "arquivo": "cristal_shark.glb",
+   "passcode": 98881700,
+   "carta": "Crystal Shark",
+   "bytes": 4344112,
+   "hash": "1f4ae8befd"
+  },
+  {
+   "id": "cxyz_nash_knight",
+   "arquivo": "cxyz_nash_knight.glb",
+   "passcode": null,
+   "carta": null,
+   "bytes": 2246620,
+   "hash": "ef9a85c29c"
+  },
+  {
+   "id": "drake_shark",
+   "arquivo": "drake_shark.glb",
+   "passcode": 81096431,
+   "carta": "Drake Shark",
+   "bytes": 4848076,
+   "hash": "603c5c5927"
+  },
+  {
+   "id": "hope_ray_lancer",
+   "arquivo": "hope_ray_lancer.glb",
+   "passcode": 1269512,
+   "carta": "Full Armored Utopic Ray Lancer",
+   "bytes": 4342776,
+   "hash": "9878f7a2e7"
+  },
+  {
+   "id": "hydrojato",
+   "arquivo": "hydrojato.glb",
+   "passcode": 90315086,
+   "carta": "Hydrojet Shark",
+   "bytes": 3810672,
+   "hash": "5d503a1256"
+  },
+  {
+   "id": "kragen_spawn",
+   "arquivo": "kragen_spawn.glb",
+   "passcode": 94942656,
+   "carta": "Stealth Kragen Spawn",
+   "bytes": 3466480,
+   "hash": "87bfdf9cb5"
+  },
+  {
+   "id": "nash_knight",
+   "arquivo": "nash_knight.glb",
+   "passcode": 34876719,
+   "carta": "N.As.H. Knight",
+   "bytes": 2216356,
+   "hash": "4334e413cd"
+  },
+  {
+   "id": "number101_dark",
+   "arquivo": "number101_dark.glb",
+   "passcode": 12744567,
+   "carta": "Number C101: Silent Honor DARK",
+   "bytes": 6466320,
+   "hash": "b96ea46eed"
+  },
+  {
+   "id": "number4_stealth_kragen",
+   "arquivo": "number4_stealth_kragen.glb",
+   "passcode": 67557908,
+   "carta": "Number 4: Stealth Kragen",
+   "bytes": 3707528,
+   "hash": "006ff8402e"
+  },
+  {
+   "id": "shark_drake",
+   "arquivo": "shark_drake.glb",
+   "passcode": 65676461,
+   "carta": "Number 32: Shark Drake",
+   "bytes": 2020324,
+   "hash": "8426218693"
+  },
+  {
+   "id": "shark_drake_leveiss",
+   "arquivo": "shark_drake_leveiss.glb",
+   "passcode": 7628844,
+   "carta": "Number C32: Shark Drake LeVeiss",
+   "bytes": 2984184,
+   "hash": "b9b86d9cab"
+  },
+  {
+   "id": "silent_honor_ark",
+   "arquivo": "silent_honor_ark.glb",
+   "passcode": 2419596,
+   "carta": "Number 101: Silent Honor ARK - Soul Asylum",
+   "bytes": 2799780,
+   "hash": "47045c56b0"
+  },
+  {
+   "id": "valiant_shark_lancer",
+   "arquivo": "valiant_shark_lancer.glb",
+   "passcode": 23672629,
+   "carta": "Valiant Shark Lancer",
+   "bytes": 4456624,
+   "hash": "20ac9cc39e"
+  },
+  {
+   "id": "xyz_remora",
+   "arquivo": "xyz_remora.glb",
+   "passcode": 43138260,
+   "carta": "Xyz Remora",
+   "bytes": 3812732,
+   "hash": "c60ba43de5"
+  }
+ ]
+}

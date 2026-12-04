@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.13)</title>
+<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.14)</title>
 <style>
   :root { color-scheme: dark; --bg:#05080c; --fg:#e8eef5; --muted:#93a3b3; --you:#36c2ff; --ok:#3ddc84; --warn:#f2c14e; --bad:#ff5a6e; }
   * { box-sizing: border-box; }
@@ -69,7 +69,7 @@
       <button id="btn-zones" disabled>Zonas: ligadas</button>
       <button id="btn-fixcam">Câmera parada: desligada</button>
       <button id="btn-headset">Modo óculos</button>
-      <a href="xr.html" style="color:#9fd8ff;align-self:center">Modo AR com campo fixo (só celular com ARCore)</a>
+      <a id="xr-link" href="xr.html" style="color:#9fd8ff;align-self:center;display:none">Usar ARCore (campo fixo pelo sistema)</a>
       <button id="btn-save" disabled>Salvar foto p/ diagnóstico</button>
       <button id="btn-rec" disabled>Gravar diagnóstico (20 s)</button>
       <button id="btn-destroy" disabled>Destruir</button>
@@ -108,7 +108,7 @@
 
 <div id="help">
   <div class="card">
-    <h1>Teste de AR na mesa — versão 1.13</h1>
+    <h1>Teste de AR na mesa — versão 1.14</h1>
     <ol>
       <li>Com a sua metade do tapete <b>vazia</b> na tela (pode ser de perto), toque em <b>Analisar tapete</b>. As zonas aparecem em verde.</li>
       <li>Libere <b>Sensores de movimento</b> para o site (Brave: cadeado → Configurações do site). O status deve mostrar "giroscópio".</li>
@@ -119,13 +119,13 @@
   </div>
 </div>
 
-<script src="mat.js?v=1.13"></script>
-<script src="gyro.js?v=1.13"></script>
-<script src="app.js?v=1.13"></script>
+<script src="mat.js?v=1.14"></script>
+<script src="gyro.js?v=1.14"></script>
+<script src="app.js?v=1.14"></script>
 <script src="lib/opencv-4.10.0.js" async onload="onOpenCvLoaded()"></script>
 <script type="module">
-  import * as AR3D from "./ar3d.js?v=1.13";
-  import { modelForPasscode } from "./modelos-config.js?v=1.13";
+  import * as AR3D from "./ar3d.js?v=1.14";
+  import { modelForPasscode } from "./modelos-config.js?v=1.14";
   window.AR3D = AR3D; window.modelForPasscode = modelForPasscode;
   AR3D.init(document.getElementById("three"));
   const sel = document.getElementById("model-pick");
@@ -138,6 +138,7 @@
     if (pick) sel.value = pick;
   };
   fill();
+  AR3D.loadLibrary("1.14").then(async (n) => { fill(sel.value); if (n) console.log(`biblioteca: ${n} modelos, ${await AR3D.cachedCount()} já no aparelho`); });
   const sizeMsg = (f) => { document.getElementById("status").textContent = `Tamanho dos monstros: ${Math.round(f * 100)}% do padrão (≈ ${Math.round(f * 1.2 * 10) / 10}× a carta).`; };
   document.getElementById("btn-smaller").addEventListener("click", () => sizeMsg(AR3D.setSize(AR3D.getSize() / 1.15)));
   document.getElementById("btn-bigger").addEventListener("click", () => sizeMsg(AR3D.setSize(AR3D.getSize() * 1.15)));
