@@ -116,3 +116,9 @@
    - Campo fixo de verdade/andar em volta no Poco (sem ARCore): só com rastreio próprio (sem WebXR) ou outro aparelho; Quest 3 (Unity) é o alvo final.
 2. Carta nova sem internet: foto nítida da carta → recortar a arte → `add_cards.py PASSCODE --img P=arte.jpg --name "P=Nome" --type "P=Effect Monster"`.
 3. Depois: Zonas de Monstro Extra; PV na página; ataque com alvo; magias/armadilhas; sincronizar 2 celulares.
+
+## v1.18 (não verificado no jogo)
+- Zonas Extras (EXTRA_MZ_1/2 = k 2 e 4, rr −1) derivadas da mesma homografia (mat.js `addExtraZones`); worker lê/identifica; app invoca. Worker nos 73 quadros 19h04: 0 rejeitados; leitura da extra 1 = ATK em 73/73 (com quadros que não têm carta real lá: precisa teste físico).
+- Persistência: `zone-logic.js` (puro, testado em /tmp: 8 casos). Pose não medida/inliers<20 não lê; sumir = 4 leituras + 0,8 s; várias casas vazias juntas = visão perdida. Remoção toca Destroy antes de tirar.
+- Diagnóstico novo: events, perf (rAF, longtasks), ar3d timeline. native-cam.js: captureStream(0)+requestFrame, contadores em info().
+- Pendente: cantos (pose ORB deforma), APK lento ainda não medido (precisa JSON do app).

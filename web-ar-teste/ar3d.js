@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.17";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.18";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -57,6 +57,10 @@ export const MODELS = [
 let renderer, scene, camera, clock, canvas, W = 800, H = 600;
 let grid = null;                       // { Hw (mundo->imagem), zones: {key: {x,z}} }
 const loader = new GLTFLoader(), cache = {}, live = {};
+// Linha do tempo para o diagnóstico (onde o tempo vai entre a carta ser vista e o monstro aparecer)
+const TL = [];
+const tl = (ev, k, x) => { TL.push({ t: Math.round(performance.now()), ev, k, ...x }); if (TL.length > 300) TL.shift(); };
+export function timeline() { return TL.slice(); }
 let lastSummoned = null;
 let board = null, xrMode = false;       // modo WebXR: monstros num grupo preso ao mundo (âncora do campo)
 const parentObj = () => board || scene;
@@ -190,6 +194,7 @@ function ring(color) {
 export async function summon(key, modelId, position) {
   if (!grid || !grid.zones[key]) return;
   remove(key, true);
+  tl("invocar", key, { modelo: modelId, pos: position, emCache: !!cache[modelId] });
   const slot = { key, modelId, position, root: new THREE.Group(), dying: false };
   live[key] = slot;
   const z = grid.zones[key];
@@ -200,6 +205,7 @@ export async function summon(key, modelId, position) {
   let gltf;
   try { gltf = await preload(modelId); } catch (e) { return; }
   if (live[key] !== slot) return;                                           // foi removido enquanto carregava
+  tl("modelo pronto", key, { modelo: modelId });
   const obj = cloneSkinned(gltf.scene);
   slot.obj = obj; slot.root.add(obj);
   slot.mixer = new THREE.AnimationMixer(obj); slot.actions = {};
@@ -284,6 +290,7 @@ export function summonLabel(key, text, position, sub) {
 
 export function remove(key, instant) {
   const slot = live[key]; if (!slot) return;
+  tl("remover", key, { instantaneo: !!instant, animacao: !instant && !!(slot.actions && slot.actions.Destroy) });
   if (instant || !slot.actions || !slot.actions.Destroy) { slot.root.removeFromParent(); delete live[key]; return; }
   if (slot.dying) return;
   slot.dying = true; play(slot, "Destroy");

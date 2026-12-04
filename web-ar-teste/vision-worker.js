@@ -37,7 +37,16 @@ function bitmapToMat(bmp) {
 function refCorners() { return [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]]; }
 function cornerMove(Ha, Hb) { return Math.max(...refCorners().map((p) => { const a = apH(Ha, p), b = apH(Hb, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); })); }
 function corrected(Htrack) { return mul3(Htrack, mul3(reg.H, mul3([1, 0, gOff[0], 0, 1, gOff[1], 0, 0, 1], inv3(reg.H)))); }
-function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
+let zoneActive = {};
+// Zona visível = os 4 cantos dentro da imagem (tolerando um corte de até `cut` × o lado da casa nas comuns). Fora da imagem o recorte
+// sai preto e lia "carta"/"vazia" a esmo: agora a casa fica SEM leitura (estado mantido), não vira remoção.
+function quadInFrame(q, W, H, margin) { return q.every((p) => p[0] >= margin && p[1] >= margin && p[0] <= W - margin && p[1] <= H - margin); }
+function zoneVisible(z, W, H) {
+  if (z.extra) return quadInFrame(z.quad, W, H, 2);
+  const side = Math.hypot(z.quad[1][0] - z.quad[0][0], z.quad[1][1] - z.quad[0][1]), cut = 0.25 * side;
+  return z.quad.every((p) => p[0] >= -cut && p[1] >= -cut && p[0] <= W + cut && p[1] <= H + cut);
+}
+function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)), extra: !!z.extra }; return zones; }
 // Grade plausível? Um tapete plano visto por uma câmera dá H = K·[r1 r2 t]·escala: as duas primeiras colunas de
 // K⁻¹·H (em mm) têm o mesmo tamanho e são perpendiculares, de QUALQUER ângulo. Grade torta/espelhada quebra isso.
 // Compara com o próprio cadastro (absorve erro de FOV do aparelho). Antes a guarda comparava com o quadro anterior
@@ -69,6 +78,7 @@ function deformOk(Hnew) {
 function buildRegPts() {
   regPts = [];
   for (const z of Object.values(reg.zones)) {
+    if (z.extra) continue;                          // o rastreio segue só as 14 casas do cadastro (comportamento já medido)
     const q = z.quad;
     for (let i = 0; i < 4; i++) { const a = q[i], b = q[(i + 1) % 4]; regPts.push(a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); }
   }
@@ -190,6 +200,7 @@ function onFrame(msg) {
   if (!prop) { m.delete(); gray.delete(); return { ok: false }; }
   const zones = zonesFor(prop.r.H), obs = {}, mot = {}, patches = {};
   for (const [k, z] of Object.entries(zones)) {
+    if (!zoneActive[k] || !zoneVisible(z, m.cols, m.rows)) continue;         // fora da imagem / Zona Extra sem referência: sem leitura (o app mantém o estado)
     const patch = zonePatch(m, z.quad), o = readZone(patch, empty[k]);
     obs[k] = o.occupied ? o.position : null; patches[k] = patch;
   }
@@ -199,6 +210,7 @@ function onFrame(msg) {
   const rejected = changing > MAX_SIMULTANEOUS;
   acceptKey(tracker, prop.r, !rejected);
   if (!rejected) for (const k of Object.keys(obs)) { mot[k] = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k]; }
+  for (const k of Object.keys(lastPatch)) if (!(k in obs)) delete lastPatch[k];   // casa que saiu da imagem: volta sem "movimento" antigo
   T.zones = performance.now() - t0;
   lastHtrack = prop.r.Htrack; lastHg = mul3(prop.r.H, reg.H);
   if (lastLo) lastLo.delete(); lastLo = m;
@@ -301,9 +313,10 @@ function register(msg) {
   gOff = [0, 0]; deformRun = null; frameN = 0; lastHtrack = I3; lastHg = mul3(I3, reg.H);
   empty = {}; for (const k in lastPatch) delete lastPatch[k];
   for (const [k, z] of Object.entries(reg.zones)) empty[k] = zonePatch(m, z.quad);
+  zoneActive = {}; for (const [k, z] of Object.entries(reg.zones)) zoneActive[k] = !z.extra || quadInFrame(z.quad, m.cols, m.rows, 2);   // Zona Extra só vale se estava INTEIRA na imagem do cadastro (senão a referência de vazio é preta)
   // vista de cima de cada casa de monstro/pêndulo vazia, para achar a carta pela diferença
   for (const k of Object.keys(refTop)) { refTop[k].delete(); delete refTop[k]; }
-  for (const [k, z] of Object.entries(reg.zones)) if (/^MONSTER_|^ST_[15]$/.test(k)) {
+  for (const [k, z] of Object.entries(reg.zones)) if (/^MONSTER_|^EXTRA_MZ_|^ST_[15]$/.test(k)) {
     const R = rectify(m, reg.H, z.k, z.rr, 1.1, 0.8, 2); refTop[k] = R.img;
     try { refFrame[k] = findCardNear(m, reg.H, z.k, z.rr); } catch (e) { refFrame[k] = null; }
   }
@@ -327,7 +340,7 @@ function scanInit(msg) {
   const goodArt = (x) => x && x.best && x.best.score >= ID_ART_MIN && x.second.score <= x.best.score / 3;
   try {
     if (cardIndex && !reg.virtual) for (const [k, z] of Object.entries(reg.zones)) {
-      if (!/^MONSTER_/.test(k)) continue;
+      if (!/^(MONSTER_|EXTRA_MZ_)/.test(k) || !zoneActive[k]) continue;
       let f = null; try { f = findCardNear(lastLo, lastHg, z.k, z.rr); } catch (e) { /* sem borda */ }
       // sem borda (pouco contraste, reflexo): tenta a carta no tamanho nominal no centro da casa; a arte decide
       // (casas vazias dão no máximo 7 pontos nas fotos medidas; o aceite exige 10 e 3× o 2º)
@@ -344,11 +357,12 @@ function scanInit(msg) {
       if (goodArt(r)) occ.push({ k, f, best: { passcode: r.best.passcode, name: r.best.name, score: r.best.score } });
     }
   } finally { hi.delete(); }
-  const freeK = Object.keys(reg.zones).filter((k) => /^MONSTER_/.test(k) && !occ.some((o) => o.k === k));
+  const fam = (k) => (/^EXTRA_MZ_/.test(k) ? 'E' : 'M');     // tapete: Zona Extra é azul, Zona de Monstro é laranja
+  const freeK = Object.keys(reg.zones).filter((k) => /^(MONSTER_|EXTRA_MZ_)/.test(k) && zoneActive[k] && !occ.some((o) => o.k === k));
   for (const o of occ) {
     const z = reg.zones[o.k];
     // casa vazia mais próxima (luz mais parecida)
-    const src = freeK.slice().sort((a, b) => Math.abs(reg.zones[a].k - z.k) - Math.abs(reg.zones[b].k - z.k))[0];
+    const src = freeK.filter((a) => fam(a) === fam(o.k)).sort((a, b) => Math.abs(reg.zones[a].k - z.k) - Math.abs(reg.zones[b].k - z.k))[0];
     if (!src) { o.semRef = true; continue; }
     const zs = reg.zones[src];
     if (refTop[o.k]) refTop[o.k].delete();

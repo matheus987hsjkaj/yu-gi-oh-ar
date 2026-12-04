@@ -293,7 +293,17 @@ $("btn-menu").addEventListener("click", () => setMenu($("panel").hidden));
 $("btn-zones").addEventListener("click", () => { showZones = !showZones; $("btn-zones").textContent = "Zonas: " + (showZones ? "ligadas" : "desligadas"); });
 // Gravação de diagnóstico: o que a visão recebeu (quadros de 800 px), o que respondeu, o cadastro e o sensor de
 // orientação, num arquivo .json para reproduzir no PC exatamente o que aconteceu no celular.
-const Diag = { on: false, reg: null, frames: [], ids: [], t0: 0 };
+const Diag = { on: false, reg: null, frames: [], ids: [], events: [], raf: [], t0: 0 };
+// Travamentos: tarefas longas da página (> 50 ms) e intervalo entre quadros da tela; vão no .json para comparar app × navegador
+const LongTasks = [];
+try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { LongTasks.push([Math.round(e.startTime), Math.round(e.duration)]); if (LongTasks.length > 600) LongTasks.shift(); } }).observe({ entryTypes: ["longtask"] }); } catch (e) { /* sem suporte */ }
+let lastRaf = 0;
+const pctl = (a, p) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+function perfSummary() {
+  const r = Diag.raf, lt = LongTasks.filter((x) => x[0] >= Diag.t0);
+  return { telaQuadros: r.length, telaP50: pctl(r, 0.5), telaP95: pctl(r, 0.95), telaMax: r.length ? Math.max(...r) : 0, telaMais50ms: r.filter((x) => x > 50).length, telaMais100ms: r.filter((x) => x > 100).length,
+    tarefasLongas: lt.length, tarefasLongasMsTotal: lt.reduce((s, x) => s + x[1], 0), tarefasLongasMax: lt.length ? Math.max(...lt.map((x) => x[1])) : 0, tarefasLongasLista: lt.slice(0, 80) };
+}
 const diagJpeg = (src, w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; c.getContext("2d").drawImage(src, 0, 0, w, h); return c.toDataURL("image/jpeg", 0.6); };
 // Plataforma: com ARCore (Android) o navegador oferece WebXR "immersive-ar" → mostra o modo XR. Sem ARCore e no
 // iPhone (o Safari não tem WebXR AR; ARKit não é acessível pela web) fica o rastreio próprio, que é o mesmo em todos.
@@ -304,11 +314,11 @@ const AR_PLATFORM = { xr: false, ios: /iPhone|iPad|iPod/.test(navigator.userAgen
 })();
 $("btn-rec").addEventListener("click", () => {
   if (Diag.on) return;
-  Diag.on = true; Diag.frames = []; Diag.ids = []; Diag.t0 = performance.now(); Gyro.record(true);
+  Diag.on = true; Diag.frames = []; Diag.ids = []; Diag.events = []; Diag.raf = []; Diag.t0 = performance.now(); Gyro.record(true);
   $("btn-rec").textContent = "Gravando… mexa como no jogo";
   setTimeout(() => {
     Diag.on = false; const gyro = Gyro.record(false);
-    const data = { v: document.title, ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], fov: applyFov(), pitch: PITCH_MM, reg: Diag.reg, frames: Diag.frames, ids: Diag.ids, gyro, gyroVariant: Gyro.variant(), why: Gyro.why(), sync: SyncView.dump(), native: (() => { try { return NativeCam.has() ? NativeCam.info() : null; } catch (e) { return null; } })() };
+    const data = { v: document.title, ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], fov: applyFov(), pitch: PITCH_MM, reg: Diag.reg, frames: Diag.frames, ids: Diag.ids, events: Diag.events, perf: perfSummary(), ar3d: window.AR3D && AR3D.timeline ? AR3D.timeline() : null, gyro, gyroVariant: Gyro.variant(), why: Gyro.why(), sync: SyncView.dump(), native: (() => { try { return NativeCam.has() ? NativeCam.info() : null; } catch (e) { return null; } })() };
     const d = new Date(), name = `diagnostico-${d.getHours()}h${String(d.getMinutes()).padStart(2, "0")}.json`;
     // no app Android (WebView) o download por link não funciona: o app salva em Downloads
     if (window.YgoApp && YgoApp.saveText) { const ok = YgoApp.saveText(name, JSON.stringify(data)); setStatus(ok ? `Diagnóstico salvo em Downloads/${name}` : "Falha ao salvar o diagnóstico.", ok ? "ok" : "bad"); }
@@ -345,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.17");
+const vision = new Worker("vision-worker.js?v=1.18");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -366,7 +376,7 @@ function sendRegistration(m, r) {
   const img = new ImageData(new Uint8ClampedArray(m.data), m.cols, m.rows);
   createImageBitmap(img).then((bmp) => {
     const plain = { H: r.H, sPx: r.sPx, lPx: r.lPx, virtual: !!r.virtual, zones: {} };
-    for (const [k, z] of Object.entries(r.zones)) plain.zones[k] = { k: z.k, rr: z.rr, quad: z.quad, center: z.center };
+    for (const [k, z] of Object.entries(r.zones)) plain.zones[k] = { k: z.k, rr: z.rr, quad: z.quad, center: z.center, extra: !!z.extra };
     try { Diag.reg = { jpg: diagJpeg(bmp, bmp.width, bmp.height), reg: plain, t: performance.now() }; } catch (e) { /* só diagnóstico */ }
     vision.postMessage({ type: "register", bmp, reg: plain, pitch: PITCH_MM, hfov: applyFov() }, [bmp]);
     vision.postMessage({ type: "fixedCam", on: fixedCam });
@@ -449,16 +459,12 @@ function onVision(m) {
   lastHg = m.Hg;
   readZones = zonesFor(m.H);
   if (m.rejected) return;
-  for (const [k, key] of Object.entries(m.obs)) {
-    const t = track[k], mot = m.mot[k]; t.mot = mot;
-    if (key === t.state) { t.pend = null; t.n = 0; continue; }
-    if (key !== t.pend) { t.pend = key; t.n = 0; t.pendT = performance.now(); }
-    if (mot >= STILL_MAX) continue;                             // algo se mexendo na zona: não conta, mas não zera
-    t.n++;
-    // confirma por TEMPO (no celular são só 3–6 leituras/s): 2 leituras paradas e 0,4 s (monstro) / 0,25 s desde a 1ª
-    const need = summonZone(k) ? 400 : 250;
-    if (t.n >= 2 && performance.now() - t.pendT >= need) { const old = t.state; t.state = key; t.since = performance.now(); t.pend = null; t.n = 0; onZoneChange(k, old, key); }
-  }
+  // PERSISTÊNCIA (zone-logic.js): perder o campo (celular virou, mão na frente, pose não medida) NÃO é tirar a carta; sumir exige
+  // 4 leituras paradas e 0,8 s, e várias casas lendo vazia de uma vez = visão perdida. Ver o comentário do módulo.
+  const zr = ZoneLogic.step(track, m, performance.now(), summonZone, zoneSt);
+  if (zr.skipped) return;
+  const massEmpty = zr.massEmpty;
+  for (const c of zr.changes) { if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "zona", k: c.k, de: c.old, para: c.now }); onZoneChange(c.k, c.old, c.now); }
   // Remoção rápida: a leitura da casa diz "vazia" para uma casa com monstro -> confere já se há carta (diferença com a casa
   // vazia), sem esperar o rodízio de checkPositions (5 monstros = 1,25 s por casa). Mão se mexendo na casa: espera.
   const tNow = performance.now();
@@ -467,7 +473,7 @@ function onVision(m) {
     if (key != null) { t.goneN = 0; t.emptyN = 0; continue; }
     t.emptyN = (t.emptyN || 0) + 1;
     // 2 leituras "vazia" seguidas e no máximo 1 pedido na fila (cada um custa ~100 ms no worker do celular)
-    if (t.state && t.pos && summonZone(k) && t.emptyN >= 2 && !(t.mot >= STILL_MAX) && !goneBusy && tNow - (t.goneAsk || 0) > 200) { t.goneAsk = tNow; goneBusy = true; vision.postMessage({ type: "findCard", k, purpose: "gone" }); }
+    if (t.state && t.pos && summonZone(k) && t.emptyN >= 3 && !massEmpty && !(t.mot >= STILL_MAX) && !goneBusy && tNow - (t.goneAsk || 0) > 200) { t.goneAsk = tNow; goneBusy = true; vision.postMessage({ type: "findCard", k, purpose: "gone" }); }
   }
   checkPositions();
   const nowT = performance.now(); fps = 0.8 * fps + 0.2 * (1000 / Math.max(PROC_MS, nowT - (onVision.lastT || nowT - 1000))); onVision.lastT = nowT;
@@ -509,7 +515,8 @@ function updateShownPose() {
 
 // Ataque/defesa: girar a carta não muda a ocupação da casa, então nada avisaria a troca. A cada ~0,5 s confere uma
 // casa com monstro (rodízio): carta deitada = DEF, em pé = ATK. Só com a casa parada e 2 leituras iguais seguidas.
-const POS_EVERY_MS = 250, POS_CONFIRM = 2, GONE_CONFIRM = 2, HELD_DIM = 3;
+const POS_EVERY_MS = 250, POS_CONFIRM = 2, GONE_CONFIRM = 3, HELD_DIM = 3;
+const zoneSt = { bad: false };      // estado do ZoneLogic (pose duvidosa)
 let posTurn = 0, posLast = 0;
 function checkPositions() {
   const now = performance.now();
@@ -558,7 +565,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.17")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.18")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -566,6 +573,7 @@ async function identifyZone(k) {
   if (!track[k].state || !video.videoWidth) return;
   let bmp;
   try { bmp = await createImageBitmap(video); } catch (e) { return; }
+  if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "identificar", k });
   vision.postMessage({ type: "identify", k, bmp }, [bmp]);
 }
 function onIdentified(m) {
@@ -605,7 +613,7 @@ function onIdentified(m) {
 }
 // Zonas onde aparecem monstros: as 5 de Monstro e as 2 do Pêndulo (pontas da fileira de magias).
 const PENDULUM = new Set(["ST_1", "ST_5"]);
-function summonZone(k) { return k.startsWith("MONSTER") || PENDULUM.has(k); }
+function summonZone(k) { return k.startsWith("MONSTER") || k.startsWith("EXTRA_MZ") || PENDULUM.has(k); }
 function dropCard(k) { vision.postMessage({ type: "dropCard", k }); if (window.AR3D) AR3D.setAnchor(k, null); }
 function onZoneChange(k, old, now) {
   if (!window.AR3D || !summonZone(k)) return;
@@ -702,6 +710,7 @@ function drawHeadset() {
 }
 function loop(t) {
   requestAnimationFrame(loop);
+  if (Diag.on) { if (lastRaf) Diag.raf.push(Math.round(t - lastRaf)); lastRaf = t; } else lastRaf = 0;
   if (headset) drawHeadset();
   const W = overlay.clientWidth, H = overlay.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
   if (overlay.width !== Math.round(W * dpr)) { overlay.width = Math.round(W * dpr); overlay.height = Math.round(H * dpr); }

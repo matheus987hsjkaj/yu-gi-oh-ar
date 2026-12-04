@@ -11,6 +11,19 @@ const ROLE_ROWS = [
   ["EXTRA_DECK", "ST_1", "ST_2", "ST_3", "ST_4", "ST_5", "MAIN_DECK"],
 ];
 
+// Zonas de Monstro Extra: ficam na fileira rr = −1 (acima das Zonas de Monstro), centradas nas colunas k = 2 e k = 4.
+// Medido no cadastro do diagnóstico 19h04 (grade desenhada sobre a imagem): os cartões "Zona de Monstro Extra" do tapete
+// estão em (k 2, rr −1) e (k 4, rr −1), um passo acima das casas de monstro 2 e 4. Não fazem parte da leitura do cadastro
+// (que só acha as 2 fileiras do jogador): são derivadas da mesma homografia. `extra: true` = só valem quando inteiras na imagem.
+const EXTRA_ZONES = [["EXTRA_MZ_1", 2, -1], ["EXTRA_MZ_2", 4, -1]];
+function addExtraZones(zones, H) {
+  for (const [key, k, rr] of EXTRA_ZONES) {
+    const q = [[k - 0.5, rr - 0.5], [k + 0.5, rr - 0.5], [k + 0.5, rr + 0.5], [k - 0.5, rr + 0.5]].map(([x, y]) => applyH(H, x, y));
+    zones[key] = { quad: q, center: applyH(H, k, rr), k, rr, extra: true };
+  }
+  return zones;
+}
+
 // ---------------------------------------------------------------- candidatos
 function findCandidates(rgba, aminF = 0.0012, amaxF = 0.09) {
   const W = rgba.cols, H = rgba.rows, amin = aminF * W * H, amax = amaxF * W * H;
@@ -355,6 +368,7 @@ function registerNearHalf(rgba) {
   }
   const bad = sanity(zones, Z);
   if (bad) return { ok: false, error: "resultado incoerente (" + bad + ")", zones: Z.length, rows: rows.length };
+  addExtraZones(zones, H);          // depois da checagem: ela conta as 14 casas do cadastro
   const used = pair[0].idx.concat(pair[1].idx).map((m) => Z[m]);
   return { ok: true, H, zones, nZones: Z.length, nRows: rows.length, sPx: median(used.map((z) => z.s)), lPx: median(used.map((z) => z.l)) };
 }
@@ -799,6 +813,7 @@ function registerFromH(H) {
     const q = [[k - 0.5, rr - 0.5], [k + 0.5, rr - 0.5], [k + 0.5, rr + 0.5], [k - 0.5, rr + 0.5]].map(([x, y]) => applyH(H, x, y));
     zones[ROLE_ROWS[rr][k]] = { quad: q, center: applyH(H, k, rr), k, rr };
   }
+  addExtraZones(zones, H);
   const pitchX = Math.hypot(...[0, 1].map((i) => applyH(H, 4, 0.5)[i] - applyH(H, 2, 0.5)[i])) / 2;
   const pitchZ = Math.hypot(...[0, 1].map((i) => applyH(H, 3, 1)[i] - applyH(H, 3, 0)[i]));
   return { ok: true, virtual: true, H, zones, sPx: pitchX * ZONE_M[0] / FIELD_PITCH_M[0], lPx: pitchZ * ZONE_M[1] / FIELD_PITCH_M[1] };
