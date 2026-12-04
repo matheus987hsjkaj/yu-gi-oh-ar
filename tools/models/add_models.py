@@ -21,7 +21,7 @@ CONHECIDOS = {
     "number101_dark": ("number101_dark", 12744567), "number4_steal_kragen": ("number4_stealth_kragen", 67557908),
     "serra": ("buzzsaw_shark", 7150545), "shark_drake": ("shark_drake", 65676461), "shark_drake_leveiss": ("shark_drake_leveiss", 7628844),
     "silent_honor_ark": ("silent_honor_ark", 2419596), "variant_shark_lancer": ("valiant_shark_lancer", 23672629),
-    "xyz_remora": ("xyz_remora", 43138260), "cyxz_nash_knight": ("cxyz_nash_knight", None),
+    "xyz_remora": ("xyz_remora", 43138260), "cyxz_nash_knight": ("cxyz_nash_knight", 61374414), "cxyz_nash_knight": ("cxyz_nash_knight", 61374414),   # CXyz N.As.Ch. Knight (cartas-indice.json)
 }
 
 

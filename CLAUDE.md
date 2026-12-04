@@ -26,7 +26,16 @@
 - `python -m http.server 8766` na raiz. Visão em Node: `require('lib/opencv-4.10.0.js')` + `require('mat.js')`.
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
-## Estado (2026-11-29)
+## Estado (2026-12-04)
+- Diagnóstico com os .json reais do Poco (v1.15.3, lente 0,6x 95,9°, app 0.3; reprodução em Node/Python, `/tmp/t17`):
+  - Pose medida pelo rastreio atual (homografia) vs SIFT offline nos mesmos quadros: erro mediano ~3–4 px (≈3–4 mm), p90 4,7%. A medida NÃO é o que faz o campo "nadar".
+  - Campo nadando = desenho assíncrono: vídeo ao vivo, pose a ~8,5 leituras/s (117 ms entre leituras) e giroscópio desligado (calibração 105%). Movimento entre leituras: p90 ~10 mm, máx 23–31 mm.
+  - 15h10: 58 quadros (6,5 s) "parados" = botão "Câmera parada" ligado (tempo de rastreio 0 ms), não falha do rastreio.
+  - TODOS os quadros `rejected` (casas mudando > 6): casa vazia lida como ocupada (fração 0,2–0,3 ≥ 0,2) porque o desenho impresso desalinhado 3–4 px vira "diferença" (normalizar contraste não ajuda; desfoque σ 2,5: vazias falsas 98% → 22%, insuficiente). Com tudo rejeitado, nenhuma carta nova é lida/identificada → só o monstro reconhecido antes da gravação aparece ("só Big Jaws").
+  - Modelos: os 18 .glb válidos (mesmas extensões, 6 animações); headless: 18/18 carregam e animam, 10 ao mesmo tempo. Defeito real: `cxyz_nash_knight` sem passcode na lista → corrigido (61374414, CXyz N.As.Ch. Knight).
+  - Identificação não reproduzível pelo .json (quadros de 800 px; o app identifica no quadro alto).
+- Prova de conceito de marcadores (`marcadores.html`, link no Menu): ArUco DICT_4X4_50 de 60 mm (`marcadores-imprimir.pdf`, ids 0–11; lido pela OpenCV.js; lado 60,0 mm) espalhados em volta do tapete; aprende o layout (pose 6DoF IPPE + ajuste conjunto LM/Schur em `marcadores-core.js`) e desenha SÍNCRONO (a tela mostra o quadro medido com a pose dele). Simulação (`tools/markers/sim_render.py` + `sim_markers.js`, 96°, 960 px): erro mediano 0,7–2,4 mm, p95 3,1–12,6 mm, oclusão 40/40 com pose; pior caso com 1 só marcador visível (24–90 mm, desenhado tracejado). Headless (câmera falsa): 12–20 quadros/s, visão 35–56 ms, atraso da tela 51–78 ms. NÃO testado no Poco.
+- Comparação feita: SLAM web (AlvaAR: GPLv3, sem atualização desde 2023, não sabe onde está o tapete, deriva/escala), MindAR (alvo de imagem; tapete repetitivo), AprilTag WASM (dependência nova), ArUco da OpenCV.js 4.10 já incluída (escolhida).
 - `main` = v1.6. `wip-v1.7` = v1.15.3 (Pages aponta para `wip-v1.7`; publicação autorizada 2026-12-04). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
 - v1.15.3 / app 0.3: Poco: lentes Camera2 = id0 69° (única que CameraX/navegador veem), id2 96° (0,6x, FORA da lista), id3 70°, id4/5 lógicas [0,2]; giroscópio nativo 418 Hz. App abre a lente escolhida (padrão: a de maior FOV) pelo Camera2 (`NativeCamera.kt`) e manda JPEG ~1280×960 ≤ 20/s por WebMessagePort; página (`native-cam.js`) desenha num canvas → `captureStream` → `<video>` (resto igual); FOV real vai ao `applyFov` e ao worker (`hfov` no register). Headless com app falso: cadastro + Bahamut/C101 ok. Emulador: botões, troca de lente e abrir câmera sem falha. NÃO testado: abrir o id 2 no Poco (o sistema pode recusar; cai no id 0), distorção da 0,6x. Carta só identifica/invoca na casa mais próxima (`f.own`; mesma carta virava 2 monstros). Cadastro: sem borda → arte no centro da casa.
 - v1.15.1: Poco no app (WebView) = giroscópio CHEGA mas calibração errava 163–189%: faltavam tela girada (rz 0/±90/180) e atraso até −240 ms (teste sintético: antigo 90–96% não liga, novo 0–5%). Remoção exige casa lida vazia + carta não achada. 2ª arte da Drake Shark (foto do usuário, entrada extra com o mesmo passcode): print independente 2 → 10 pontos; com reflexo continua 0. Diagnóstico salvo pelo app (`YgoApp.saveText`).
@@ -89,7 +98,9 @@
 - Posição ATK/DEF pela forma da casa (`readZone`) erra com carta deitada em perspectiva; usar a carta achada.
 
 ## Próximos passos
-- Pedir ao usuário: v1.14.2 no Poco (título "(v1.14.2)"); se o campo ainda escorrega, .json de "Gravar diagnóstico" (agora com `lostN`/`zn`); status mostra "Sensor API" (diz se o giroscópio veio pelo plano B).
+- Usuário: imprimir `marcadores-imprimir.pdf` em 100%, 6–10 marcadores em volta do tapete (fixos), app 0.3 → Menu → "Teste de marcadores" → aprender → terminar → mover em ângulos/distâncias/rápido/mão na frente → "Gravar 15 s" → enviar o .json. Analisar: `node tools/markers/analisa_gravacao.js ARQ`.
+- Se o campo ficar fixo no Poco: integrar (cadastro do tapete liga layout→grade; leitura de casas e identificação usam a pose dos marcadores; desenho síncrono no app; refazer a medida de casas vazias com a pose nova).
+- Antigo (antes dos marcadores): v1.14.2 no Poco; .json de "Gravar diagnóstico".
 - Reconhecimento fraco = arte oficial pouco parecida com a câmera: acrescentar a arte pela foto do usuário (`add_cards.py --img`), não baixar o mínimo (10).
 - Estabilidade: reduzir erro do cadastro (6,6 mm no banco); conferir `poseOk` contra grade torta (não testado); atraso da tela sem giroscópio (pose chega 100–250 ms depois do vídeo).
 0. Pedir ao usuário o .json de "Gravar diagnóstico" e reproduzir no Node (quadros + `reg`) para achar por que o rastreio se perde no Poco.
