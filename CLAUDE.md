@@ -122,3 +122,8 @@
 - Persistência: `zone-logic.js` (puro, testado em /tmp: 8 casos). Pose não medida/inliers<20 não lê; sumir = 4 leituras + 0,8 s; várias casas vazias juntas = visão perdida. Remoção toca Destroy antes de tirar.
 - Diagnóstico novo: events, perf (rAF, longtasks), ar3d timeline. native-cam.js: captureStream(0)+requestFrame, contadores em info().
 - Pendente: cantos (pose ORB deforma), APK lento ainda não medido (precisa JSON do app).
+
+## v1.19 (diagnósticos 20h09 APK v1.17 e 20h23/20h24 navegador v1.18)
+- Medido: EXTRA_MZ_1 invocou (Number 4: Stealth Kragen) e modelo ficou pronto em ~0,9 s sem cache. Mas remover ainda era instantâneo (`AR3D.remove(k,true)` em onZoneChange): corrigido, agora toca Destroy; summon durante a saída troca na hora (teste headless ok).
+- Medido: ids falhas (score 0) em ST_1/ST_5/MONSTER_4 com `found` deslocado ~+0,2 a +0,3 casa; o único id ok (Xyz Armor Fortress, 69) tinha deslocamento ~0. Hipótese não confirmada: erro de pose desloca o recorte.
+- Medido: intervalos entre poses no navegador v1.18 chegaram a 2,7 s (D de sync até 700 ms); APK v1.17 máx 1,06 s. Sem rAF do APK ainda.

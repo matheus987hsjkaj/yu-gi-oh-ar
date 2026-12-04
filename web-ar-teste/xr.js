@@ -8,8 +8,8 @@
  *  - Modo óculos: tela dividida (olho esquerdo/direito) com a câmera e os monstros, para caixas de celular.
  * mat.js e OpenCV.js são scripts globais; este arquivo é módulo.
  */
-import * as AR3D from "./ar3d.js?v=1.18";
-import { modelForPasscode } from "./modelos-config.js?v=1.18";
+import * as AR3D from "./ar3d.js?v=1.19";
+import { modelForPasscode } from "./modelos-config.js?v=1.19";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -339,7 +339,7 @@ async function start() {
     setStatus("Não consegui abrir o AR: " + e.message + " (precisa do Chrome com acesso à câmera no AR).", "bad"); return;
   }
   ({ renderer, scene, THREE } = AR3D.initXR(onFrame));
-  AR3D.loadLibrary("1.18");
+  AR3D.loadLibrary("1.19");
   gl = renderer.getContext();
   reticle = new THREE.Mesh(new THREE.RingGeometry(0.03, 0.04, 40).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0x36c2ff }));
   reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
@@ -383,7 +383,7 @@ window.onOpenCvLoaded = async () => {
   if (cv instanceof Promise) cv = await cv; else if (!cv.Mat) await new Promise((r) => (cv.onRuntimeInitialized = r));
   cvReady = true;
   try { cardIndex = loadCardIndex(await (await fetch("cartas-indice.json")).json()); } catch (e) { console.error(e); }
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.18")).json(); } catch (e) { cardTypes = {}; }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.19")).json(); } catch (e) { cardTypes = {}; }
   $("cv-msg").textContent = cardIndex ? "Visão pronta." : "Visão pronta (sem índice de cartas).";
 };
 if (window.cv && (window.cv.Mat || window.cv instanceof Promise)) window.onOpenCvLoaded();
