@@ -272,4 +272,4 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 }
 
-object BuildConfigInfo { const val VERSION = "0.3" }
+object BuildConfigInfo { const val VERSION = "0.4" }

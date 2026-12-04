@@ -208,7 +208,7 @@ class WebArActivity : AppCompatActivity() {
         fun cameraFov(): Double = camera?.fovDeg ?: 68.0
 
         @JavascriptInterface
-        fun cameraStatus(): String = (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (if (binary) "" else " (base64)")
+        fun cameraStatus(): String = (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (camera?.let { c -> " · JPEG ${"%.0f".format(c.jpegMs)} ms" + (if (c.ageMs >= 0) ", idade do quadro ${"%.0f".format(c.ageMs)} ms" else "") } ?: "") + (if (binary) "" else " (base64)")
     }
 
     companion object { const val URL = "https://matheus987hsjkaj.github.io/yu-gi-oh-ar/web-ar-teste/" }

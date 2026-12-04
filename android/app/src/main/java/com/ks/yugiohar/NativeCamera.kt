@@ -13,6 +13,7 @@ import android.hardware.camera2.CaptureRequest
 import android.media.ImageReader
 import android.os.Build
 import android.os.Handler
+import android.os.SystemClock
 import android.os.HandlerThread
 import android.util.Size
 import java.io.ByteArrayOutputStream
@@ -38,6 +39,10 @@ class NativeCamera(private val ctx: Context, private val onJpeg: (ByteArray) -> 
     @Volatile var fovDeg = 68.0; private set
     @Volatile var openedId = ""; private set
     @Volatile var frames = 0L; private set
+    /** Tempo médio (ms) de YUV→JPEG e idade média (ms) do quadro quando o app o recebe do sensor (só se o relógio do sensor é o do sistema; senão -1). Só medição: nada muda no que a página recebe. */
+    @Volatile var jpegMs = 0.0; private set
+    @Volatile var ageMs = -1.0; private set
+    private var realtimeClock = false
 
     /** Campo de visão horizontal (graus) de um id, com o zoom aplicado. */
     fun fovOf(id: String, zoom: Float = 1f): Double {
@@ -88,11 +93,15 @@ class NativeCamera(private val ctx: Context, private val onJpeg: (ByteArray) -> 
                     val now = System.nanoTime()
                     if (now - lastSent >= 50_000_000L) {      // no máximo 20 quadros/s para a página
                         lastSent = now
-                        onJpeg(toJpeg(img))
+                        if (realtimeClock) { val a = (SystemClock.elapsedRealtimeNanos() - img.timestamp) / 1e6; ageMs = if (ageMs < 0) a else 0.9 * ageMs + 0.1 * a }
+                        val jpeg = toJpeg(img)
+                        val ms = (System.nanoTime() - now) / 1e6; jpegMs = if (jpegMs == 0.0) ms else 0.9 * jpegMs + 0.1 * ms
+                        onJpeg(jpeg)
                         frames++
                     }
                 } finally { img.close() }
             }, handler)
+            realtimeClock = ch.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME
             var zoom = 1f
             val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(r.surface)
