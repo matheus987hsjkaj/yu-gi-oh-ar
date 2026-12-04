@@ -237,6 +237,7 @@ function anchorCard(k, f) {
   cards[k] = { fk: f.gk, fr: f.gr, tpl: cardTemplate(lastLo, lastHg, f) };
 }
 function identify(msg) {
+  let topScores = null;
   const k = msg.k, f0 = findCardAt(k), found = f0 && f0.own ? f0 : null;
   const hi = bitmapToMat(msg.bmp), s = hi.cols / lastLo.cols;
   const good = (x) => x && x.best && x.best.score >= ID_MIN && x.second.score <= x.best.score / 2;
@@ -256,12 +257,34 @@ function identify(msg) {
     const byCardNow = goodArt(r) || good(r);
     if (!byCardNow) { const r2 = idBy(zonesFor(mul3(lastHg, inv3(reg.H)))[k].quad); if (!r || (r2 && r2.best.score > r.best.score)) r = r2; }
   }
+  // Carta deitada (DEF): de que lado está o TOPO dela? A arte só casa com o recorte na orientação certa; testa o recorte
+  // como está (topo = −ul) e girado 180° (topo = +ul). Só acrescenta: o recorte normal continua o mesmo de antes, e o girado
+  // só vira a identificação se o normal não identificou (carta deitada para o outro lado ficava sem nome).
+  let topDir = null;
+  if (cardIndex && found && found.def) {
+    const artBest = (card) => {
+      let b = null;
+      for (const c of cardVariants(card)) {
+        let x = null;
+        try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, c, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
+        if (x && (!b || x.best.score > b.best.score)) b = x;
+        if (goodArt(b)) break;
+      }
+      return b;
+    };
+    const rN = r && r.byArt ? r : artBest(found), rF = artBest({ ...found, th: found.th + Math.PI });
+    const sN = goodArt(rN) ? rN.best.score : 0, sF = goodArt(rF) ? rF.best.score : 0;
+    const ul = [Math.cos(found.th), Math.sin(found.th)];
+    if (sN > 0 && sN >= sF) topDir = [-ul[0], -ul[1]];
+    else if (sF > 0) { topDir = [ul[0], ul[1]]; if (!goodArt(r) && !good(r)) r = rF; }
+    topScores = { sN: Math.round(sN), sF: Math.round(sF) };
+  }
   hi.delete();
   const byCard = !!found && (goodArt(r) || good(r));
   if (byCard) anchorCard(k, found);
   const ok = byCard || (good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
   return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
-    found: found ? { gk: found.gk, gr: found.gr, def: found.def } : null };
+    found: found ? { gk: found.gk, gr: found.gr, def: found.def } : null, topDir, topScores };
 }
 
 // ---------------------------------------------------------------- mensagens

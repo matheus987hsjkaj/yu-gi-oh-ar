@@ -308,7 +308,7 @@ $("btn-rec").addEventListener("click", () => {
   $("btn-rec").textContent = "Gravando… mexa como no jogo";
   setTimeout(() => {
     Diag.on = false; const gyro = Gyro.record(false);
-    const data = { v: document.title, ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], fov: applyFov(), pitch: PITCH_MM, reg: Diag.reg, frames: Diag.frames, ids: Diag.ids, gyro, gyroVariant: Gyro.variant(), why: Gyro.why() };
+    const data = { v: document.title, ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], fov: applyFov(), pitch: PITCH_MM, reg: Diag.reg, frames: Diag.frames, ids: Diag.ids, gyro, gyroVariant: Gyro.variant(), why: Gyro.why(), sync: SyncView.dump(), native: (() => { try { return NativeCam.has() ? NativeCam.info() : null; } catch (e) { return null; } })() };
     const d = new Date(), name = `diagnostico-${d.getHours()}h${String(d.getMinutes()).padStart(2, "0")}.json`;
     // no app Android (WebView) o download por link não funciona: o app salva em Downloads
     if (window.YgoApp && YgoApp.saveText) { const ok = YgoApp.saveText(name, JSON.stringify(data)); setStatus(ok ? `Diagnóstico salvo em Downloads/${name}` : "Falha ao salvar o diagnóstico.", ok ? "ok" : "bad"); }
@@ -345,7 +345,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.16");
+const vision = new Worker("vision-worker.js?v=1.17");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -404,10 +404,15 @@ async function pumpVision(t) {
 
 // Mesa lisa ou suporte: "Câmera parada" não roda o rastreador; a grade fica exatamente onde foi fixada.
 let fixedCam = store.get("camParada") === "1";
-SyncView.init(video); SyncView.setEnabled(store.get("sync") !== "off");
-function showSync() { $("btn-sync").textContent = "Desenho síncrono: " + (SyncView.isEnabled() ? "ligado" : "desligado"); }
-$("btn-sync").addEventListener("click", () => { SyncView.setEnabled(!SyncView.isEnabled()); store.set("sync", SyncView.isEnabled() ? "on" : "off"); showSync(); });
-showSync();
+// Desenho síncrono: desligado -> equilibrado -> rápido -> estável -> desligado (o que mais combina com o aparelho se vê testando)
+const SYNC_MODES = ["off", "equilibrado", "rapido", "estavel"];
+function applySync(m) { if (m === "off" || !SYNC_MODES.includes(m)) SyncView.setEnabled(false); else { SyncView.setMode(m); SyncView.setEnabled(true); } }
+function showSync() { $("btn-sync").textContent = "Desenho síncrono: " + (SyncView.isEnabled() ? SyncView.modeLabel() : "desligado"); }
+$("btn-sync").addEventListener("click", () => {
+  const cur = SyncView.isEnabled() ? SyncView.getMode() : "off", nx = SYNC_MODES[(SYNC_MODES.indexOf(cur) + 1) % SYNC_MODES.length];
+  applySync(nx); store.set("sync2", nx); showSync();
+});
+SyncView.init(video); applySync(store.get("sync2") || "equilibrado"); showSync();
 function showFixedCam() { $("btn-fixcam").textContent = "Câmera parada: " + (fixedCam ? "ligada" : "desligada"); }
 showFixedCam();
 $("btn-fixcam").addEventListener("click", () => {
@@ -483,8 +488,7 @@ function updateShownPose() {
   let now;
   const tShown = SyncView.step();                                 // desenho síncrono: quadro antigo + pose medida para ele
   if (tShown != null) {
-    const br = SyncView.bracket(tShown), pa = ref.map((p) => apH(br.A, p)), pb = br.B ? ref.map((p) => apH(br.B, p)) : pa;
-    now = pa.map((p, i) => [p[0] + br.a * (pb[i][0] - p[0]), p[1] + br.a * (pb[i][1] - p[1])]);
+    now = SyncView.points(tShown, ref, apH);                      // interpolada entre leituras ou extrapolada depois da última
     smoothPts = now;                                              // sem suavização extra: ela atrasaria a grade em relação ao quadro
   } else {
     const Hg = Gyro.between(visPose.q, frameT(), proc.width, proc.height, applyFov());
@@ -554,7 +558,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.16")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.17")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -570,6 +574,7 @@ function onIdentified(m) {
   if (!st) return;                                             // a carta saiu enquanto identificava
   if (m.error) console.warn("identificação:", m.error);
   if (m.byCard && m.found) AR3D.setAnchor(k, [m.found.gk, m.found.gr]);   // o monstro fica em cima da carta
+  AR3D.setFacing(k, m.found && m.found.def ? m.topDir : null);            // carta deitada: o monstro olha para o lado do topo dela
   const id = idState[k] || (idState[k] = { tries: 0 }), r = m;
   const pos = PENDULUM.has(k) ? "ATK" : m.found ? (m.found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada
   track[k].pos = pos; track[k].posPend = null; track[k].posN = 0;
