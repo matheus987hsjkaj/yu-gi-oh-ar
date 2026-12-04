@@ -224,6 +224,10 @@ function findCardAt(k) {
   if (!b && refTop[k]) try { d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
   f = b || d;
   if (f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) f = null;
+  // Carta "da casa" = centro mais perto desta casa que da vizinha. Com a grade um pouco deslocada, a busca de uma casa
+  // achava a carta da vizinha e a MESMA carta virava 2 monstros (print do Poco: 2 Big Jaws). A carta vizinha ainda conta
+  // como "casa ocupada" (não tira monstro), mas não identifica/invoca aqui.
+  if (f) f.own = Math.abs(f.gk - z.k) <= 0.5 && Math.abs(f.gr - z.rr) <= 0.5;
   if (f) lastFound[k] = f;
   return f;
 }
@@ -233,7 +237,7 @@ function anchorCard(k, f) {
   cards[k] = { fk: f.gk, fr: f.gr, tpl: cardTemplate(lastLo, lastHg, f) };
 }
 function identify(msg) {
-  const k = msg.k, found = findCardAt(k);
+  const k = msg.k, f0 = findCardAt(k), found = f0 && f0.own ? f0 : null;
   const hi = bitmapToMat(msg.bmp), s = hi.cols / lastLo.cols;
   const good = (x) => x && x.best && x.best.score >= ID_MIN && x.second.score <= x.best.score / 2;
   const goodArt = (x) => x && x.byArt && x.best.score >= ID_ART_MIN && x.second.score <= x.best.score / 3;
@@ -255,7 +259,7 @@ function identify(msg) {
   hi.delete();
   const byCard = !!found && (goodArt(r) || good(r));
   if (byCard) anchorCard(k, found);
-  const ok = byCard || good(r);
+  const ok = byCard || (good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
   return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
     found: found ? { gk: found.gk, gr: found.gr, def: found.def } : null };
 }
@@ -303,6 +307,7 @@ function scanInit(msg) {
       if (!/^MONSTER_/.test(k)) continue;
       let f = null; try { f = findCardNear(lastLo, lastHg, z.k, z.rr); } catch (e) { /* sem borda */ }
       if (!f) { dbg.push(k + ':sem borda'); continue; }
+      if (Math.abs(f.gk - z.k) > 0.5 || Math.abs(f.gr - z.rr) > 0.5) { dbg.push(k + ':carta da vizinha'); continue; }
       if (Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) { dbg.push(k + ':longe'); continue; }
       let r = null;
       for (const c of cardVariants(f)) {
