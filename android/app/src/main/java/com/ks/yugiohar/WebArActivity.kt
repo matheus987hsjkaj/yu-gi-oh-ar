@@ -30,6 +30,10 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebMessageCompat
+import androidx.webkit.WebMessagePortCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.File
 
 /**
@@ -42,6 +46,12 @@ class WebArActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermission: PermissionRequest? = null
+    private var camera: NativeCamera? = null
+    private var port: WebMessagePortCompat? = null
+    private var loadedLens = ""
+    private val binary by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER) }
+    @Volatile private var sending = false
+    @Volatile private var camWanted = false
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
         fileCallback?.onReceiveValue(uris.toTypedArray())
@@ -100,7 +110,48 @@ class WebArActivity : AppCompatActivity() {
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
-        web.loadUrl(URL)
+        camera = NativeCamera(this) { jpeg -> sendFrame(jpeg) }
+        loadPage()
+    }
+
+    private fun loadPage() {
+        loadedLens = Lens.get(this)
+        // ?app=… : página sempre nova (os scripts já têm ?v= próprio; modelos ficam no Cache Storage)
+        web.loadUrl(URL + "?app=" + System.currentTimeMillis())
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (loadedLens.isNotEmpty() && Lens.get(this) != loadedLens) { camera?.stop(); camWanted = false; loadPage() }   // trocou a lente na tela Câmeras
+        else if (camWanted) camera?.start(Lens.get(this))                       // voltou de outra tela: religa
+    }
+
+    override fun onPause() {
+        super.onPause()
+        camera?.stop()
+    }
+
+    /** Quadro JPEG da câmera nativa -> página (canal de mensagens; binário se a WebView aceita, senão base64). */
+    private fun sendFrame(jpeg: ByteArray) {
+        val p = port ?: return
+        if (sending) return                      // a página ainda não pegou o anterior: descarta (sem fila)
+        sending = true
+        web.post {
+            try {
+                if (binary) p.postMessage(WebMessageCompat(jpeg))
+                else p.postMessage(WebMessageCompat(android.util.Base64.encodeToString(jpeg, android.util.Base64.NO_WRAP)))
+            } catch (_: Exception) {}
+            sending = false
+        }
+    }
+
+    private fun openPort() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL) ||
+            !WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)) return
+        val ch = WebViewCompat.createWebMessageChannel(web)
+        port?.let { try { it.close() } catch (_: Exception) {} }
+        port = ch[0]
+        WebViewCompat.postWebMessage(web, WebMessageCompat("ygo-cam", arrayOf(ch[1])), Uri.parse("*"))
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
@@ -141,6 +192,23 @@ class WebArActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun version(): String = BuildConfigInfo.VERSION
+
+        /** A página pode usar a câmera do app (lente escolhida na tela Câmeras, inclusive a 0,6x). */
+        @JavascriptInterface
+        fun hasNativeCamera(): Boolean = ContextCompat.checkSelfPermission(this@WebArActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL)
+
+        @JavascriptInterface
+        fun requestPort() { runOnUiThread { openPort() } }
+
+        @JavascriptInterface
+        fun startCamera(): String = try { camWanted = true; camera?.start(Lens.get(this@WebArActivity)); "" } catch (e: Exception) { e.toString() }
+
+        @JavascriptInterface
+        fun cameraFov(): Double = camera?.fovDeg ?: 68.0
+
+        @JavascriptInterface
+        fun cameraStatus(): String = (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (if (binary) "" else " (base64)")
     }
 
     companion object { const val URL = "https://matheus987hsjkaj.github.io/yu-gi-oh-ar/web-ar-teste/" }

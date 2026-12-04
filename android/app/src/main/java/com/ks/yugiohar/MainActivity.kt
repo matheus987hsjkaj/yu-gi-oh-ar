@@ -101,7 +101,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
         val crash = java.io.File(filesDir, "crash.txt")
         if (crash.exists()) { lastCrash = "ÚLTIMA FALHA:\n" + crash.readText().take(3000) + "\n\n"; crash.delete() }
-        camList = try { listCameras() } catch (e: Exception) { "Erro ao listar câmeras: $e\n" }
+        camList = try { "Lente do AR: ${Lens.get(this)}\n" + listCameras() } catch (e: Exception) { "Erro ao listar câmeras: $e\n" }
         info.text = lastCrash + camList
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
@@ -229,6 +229,9 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             if (c2.getCameraCharacteristic(CameraCharacteristics.LENS_FACING) != CameraCharacteristics.LENS_FACING_BACK) continue
             addButton("Câmera $id") { bind(selectorFor(id), "id $id"); toast("Câmera $id: $current") }
         }
+        for ((id, fov) in Lens.backCameras(this)) {
+            addButton("AR: lente $id (${"%.0f".format(fov)}°)") { Lens.set(this, id); toast("O AR vai usar a lente $id (${"%.0f".format(fov)}°). Toque em Voltar ao AR."); camList = "Lente do AR: $id\n" + listCameras() }
+        }
         addButton("Zoom mínimo (0,6x?)") {
             val c = camera ?: return@addButton
             val min = c.cameraInfo.zoomState.value?.minZoomRatio ?: 1f
@@ -269,4 +272,4 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 }
 
-object BuildConfigInfo { const val VERSION = "0.2" }
+object BuildConfigInfo { const val VERSION = "0.3" }

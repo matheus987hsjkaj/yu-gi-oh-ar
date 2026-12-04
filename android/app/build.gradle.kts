@@ -11,7 +11,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1-diagnostico"
+        versionName = "0.3"
     }
     buildTypes { getByName("debug") { isMinifyEnabled = false } }
     compileOptions {
@@ -29,4 +29,5 @@ dependencies {
     implementation("androidx.camera:camera-view:$camerax")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.webkit:webkit:1.12.1")
 }
