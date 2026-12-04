@@ -244,11 +244,20 @@ function fitWithDelta(Z, pair, ks0, delta, d, corners) {
       dst.push(z.x + (a * z.s * us[0] + b * z.l * ul[0]) / 2, z.y + (a * z.s * us[1] + b * z.l * ul[1]) / 2);
     }
   }
-  const s = cv.matFromArray(src.length / 2, 1, cv.CV_32FC2, src), t = cv.matFromArray(dst.length / 2, 1, cv.CV_32FC2, dst);
-  const H = cv.findHomography(s, t, cv.RANSAC, 0.2 * median(Z.map((z) => z.s)));
-  s.delete(); t.delete();
-  if (H.empty()) { H.delete(); return null; }
-  const h = Array.from(H.data64F); H.delete();
+  const fit = (S, D, thr) => { const s = cv.matFromArray(S.length / 2, 1, cv.CV_32FC2, S), t = cv.matFromArray(D.length / 2, 1, cv.CV_32FC2, D);
+    const H = cv.findHomography(s, t, cv.RANSAC, thr); s.delete(); t.delete(); if (H.empty()) { H.delete(); return null; } const h = Array.from(H.data64F); H.delete(); return h; };
+  let h = fit(src, dst, 0.2 * median(Z.map((z) => z.s)));
+  if (!h) return null;
+  // 2ª passada: só os pontos que concordam bem (resíduo ≤ 2,5× a mediana). O RANSAC largo aceita como "casa" o topo de
+  // um objeto ALTO (Deck/Deck Extra: 3 cm acima do tapete, deslocado na imagem pela perspectiva) e a grade inteira
+  // entorta (banco com decks: cadastro 7,5 -> 9,5 mm).
+  const res = []; for (let i = 0; i < src.length / 2; i++) { const p = applyH(h, src[2 * i], src[2 * i + 1]); res.push(Math.hypot(p[0] - dst[2 * i], p[1] - dst[2 * i + 1])); }
+  const thr = Math.max(1.5, 2.5 * median(res)), S2 = [], D2 = [];
+  res.forEach((e, i) => { if (e <= thr) { S2.push(src[2 * i], src[2 * i + 1]); D2.push(dst[2 * i], dst[2 * i + 1]); } });
+  // só com o campo quase todo à vista (≥ 12 casas): de perto, com poucas casas, tirar pontos solta a perspectiva
+  // (casos simulados a 27–31 cm pioravam até 49 px)
+  const nZ = pair[0].idx.length + pair[1].idx.length;
+  if (nZ >= 12 && S2.length / 2 >= 8 && S2.length < src.length) { const h2 = fit(S2, D2, thr); if (h2) h = h2; }
   return h;
 }
 
@@ -528,7 +537,10 @@ function trackFrame(tr, rgba, maxSyn) {
     if (!best || r.inliers > best.inliers) best = { H, inliers: r.inliers, key };
   };
   tryKey(tr.ref);
-  if (!best || best.inliers < 80) for (let i = tr.keys.length - 1; i >= 0 && (!best || best.inliers < 80); i--) tryKey(tr.keys[i]);
+  // perdido (maxSyn > 0): só as 2 chaves mais novas (cada comparação custa ~60 ms no celular; v1.14.2 tentava todas +
+  // 3 sintéticas por quadro = 650 ms e 0,9 leituras/s medidos no Poco)
+  const kMin = maxSyn ? Math.max(0, tr.keys.length - 2) : 0;
+  if (!best || best.inliers < 80) for (let i = tr.keys.length - 1; i >= kMin && (!best || best.inliers < 80); i--) tryKey(tr.keys[i]);
   // perdido (nada casou): tenta as vistas sintéticas, algumas por quadro em rodízio (cada comparação custa no celular)
   if ((!best || best.inliers < 40) && maxSyn && tr.syn && tr.syn.length) {
     for (let n = 0; n < maxSyn && (!best || best.inliers < 60); n++) tryKey(tr.syn[tr.synIdx++ % tr.syn.length]);

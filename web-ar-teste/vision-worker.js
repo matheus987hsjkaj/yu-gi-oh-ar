@@ -94,15 +94,37 @@ function flowStep(gray, W, H, Hgyro) {
 // lados, então o fluxo acha bem; a correção é absoluta (não acumula).
 let refGray = null, failN = 0, lastZn = null;
 const REF_EVERY = 3, REF_MAX_PX = 60;
+// Correlação (ZNCC) entre o cadastro entortado pela pose H e o quadro atual, em 1/4 do tamanho (barato).
+// Medido no Poco (v1.14.2): pose certa 85–91%, grade no lugar errado 3%.
+let refSmall = null;
+const ZN_OK = 0.3;
+function znOf(gray, Htrack) {
+  if (!refSmall) return null;
+  const W = gray.cols >> 2, H = gray.rows >> 2, S = [0.25, 0, 0, 0, 0.25, 0, 0, 0, 1], Si = [4, 0, 0, 0, 4, 0, 0, 0, 1];
+  const Hs = cv.matFromArray(3, 3, cv.CV_64F, mul3(S, mul3(Htrack, Si))), a = new cv.Mat(), b = new cv.Mat(), r = new cv.Mat();
+  let z = null;
+  try {
+    cv.warpPerspective(refSmall, a, Hs, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0));
+    cv.resize(gray, b, new cv.Size(W, H), 0, 0, cv.INTER_AREA);
+    // por pedaços (4 × 3): mão/sombra cobre alguns pedaços, pose errada estraga todos -> 2º melhor terço (percentil 67)
+    const tw = Math.floor(W / 4), th = Math.floor(H / 3), sc = [];
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 4; i++) {
+      const R = new cv.Rect(i * tw, j * th, tw, th), pa = a.roi(R), pb = b.roi(R);
+      const ms = new cv.Mat(), sd = new cv.Mat(); cv.meanStdDev(pa, ms, sd);
+      if (sd.data64F[0] >= 6) { cv.matchTemplate(pa, pb, r, cv.TM_CCOEFF_NORMED); const v = r.data32F[0]; if (Number.isFinite(v)) sc.push(v); }
+      [pa, pb, ms, sd].forEach((m) => m.delete());
+    }
+    if (sc.length >= 3) { sc.sort((x, y) => x - y); z = sc[Math.floor(0.67 * (sc.length - 1))]; }
+  } catch (e) { z = null; }
+  [Hs, a, b, r].forEach((m) => m.delete());
+  return Number.isFinite(z) ? z : null;
+}
 function refAlign(gray, Htrack) {
   if (!refGray || reg.virtual) return null;
   const W = gray.cols, H = gray.rows, Hm = cv.matFromArray(3, 3, cv.CV_64F, Htrack), warped = new cv.Mat();
   cv.warpPerspective(refGray, warped, Hm, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0)); Hm.delete();
   const p0 = regPts.map((p) => apH(Htrack, p)).filter((p) => p[0] > 8 && p[1] > 8 && p[0] < W - 8 && p[1] < H - 8);
   let f = null; try { f = flowTrack(warped, gray, p0, null); } catch (e) { console.error(e); }
-  // Conferência ABSOLUTA da pose: correlação (ZNCC) entre o cadastro entortado para a pose e o quadro atual, em 1/4 do
-  // tamanho. Pose certa = alta; grade no lugar errado/deslocada = baixa. Só mede (zn); quem decide é proposeTracking.
-  try { const a = new cv.Mat(), b = new cv.Mat(), r = new cv.Mat(); cv.resize(warped, a, new cv.Size(W >> 2, H >> 2), 0, 0, cv.INTER_AREA); cv.resize(gray, b, new cv.Size(W >> 2, H >> 2), 0, 0, cv.INTER_AREA); cv.matchTemplate(a, b, r, cv.TM_CCOEFF_NORMED); lastZn = r.data32F[0]; a.delete(); b.delete(); r.delete(); } catch (e) { lastZn = null; }
   warped.delete();
   if (!f) return null;
   const Hn = mul3(f.H, Htrack);
@@ -121,12 +143,16 @@ function proposeTracking(m, gray, Hgyro) {
     const a = refAlign(gray, r ? r.H : Hgyro ? mul3(Hgyro, lastHtrack) : lastHtrack);
     if (a) { r = { H: a.H, inliers: a.inliers, flow: true, pending: null }; T.ref = (T.ref || 0) + 1; }
   }
+  // Ajuste (correlação com o cadastro) a cada REF_EVERY quadros: só medido/mostrado. Usá-lo para descartar a pose do
+  // fluxo piorou a oclusão no banco (mão cobrindo = ajuste baixo com a pose certa: erro máx 19 -> 52 mm); ele só
+  // decide na RELOCALIZAÇÃO (abaixo), onde a pose candidata não tem histórico.
+  if (r && !reg.virtual && frameN % REF_EVERY === 0) lastZn = znOf(gray, r.H);
   T.flow = performance.now() - t0; T.orb = 0; t0 = performance.now();
   if (r) failN = 0; else failN++;
   // ORB é caro no celular: a cada ORB_EVERY quadros, ou a cada 4 enquanto estiver perdido
   let reloc = false;
   if (!r || frameN % ORB_EVERY === 0) {                 // perdido: ORB em TODO quadro (antes 1 a cada 4 + 5 confirmações = 4 s com a grade no lugar errado)
-    const o = trackFrame(tracker, m, failN > 0 ? 3 : 0);
+    const o = trackFrame(tracker, m, failN > 0 ? 1 : 0);
     if (o && (!r || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) { reloc = !r; r = o; }   // posição absoluta corrige a deriva
     else if (o) acceptKey(tracker, o, false);
     T.orb = performance.now() - t0;
@@ -134,6 +160,7 @@ function proposeTracking(m, gray, Hgyro) {
   if (r && lastHtrack && !r.flow && r.inliers < WEAK_INLIERS && cornerMove(r.H, lastHtrack) < HOLD_PX) { acceptKey(tracker, r, false); r = null; }
   // Posição ABSOLUTA (ORB contra o cadastro/quadros-chave) de quem estava perdido vale sozinha, sem a comparação com a
   // pose antiga (que já não vale nada): basta ser um tapete plausível (poseOk) e ter pontos suficientes.
+  if (r && reloc && !reg.virtual) { const z = znOf(gray, r.H); if (z != null) lastZn = z; if (z != null && z < ZN_OK) { acceptKey(tracker, r, false); r = null; reloc = false; } }
   if (r && reloc && r.inliers >= RELOC_INLIERS && poseOk(r.H)) deformRun = null;
   else if (r && lastHtrack && !deformOk(r.H)) { acceptKey(tracker, r, false); r = null; }
   if (!r) { if (!lastHtrack) return null; r = { H: lastHtrack, inliers: 0, held: true, pending: null }; }
@@ -258,10 +285,51 @@ function register(msg) {
   buildRegPts();
   if (prevGray) prevGray.delete(); prevGray = new cv.Mat(); cv.cvtColor(m, prevGray, cv.COLOR_RGBA2GRAY);
   if (refGray) refGray.delete(); refGray = prevGray.clone();
+  if (refSmall) refSmall.delete(); refSmall = new cv.Mat(); cv.resize(refGray, refSmall, new cv.Size(refGray.cols >> 2, refGray.rows >> 2), 0, 0, cv.INTER_AREA);
   shape0 = null; if (!reg.virtual) { const s = shapeOf([1, 0, 0, 0, 1, 0, 0, 0, 1], m.cols, m.rows); shape0 = { ...s, W: m.cols, H: m.rows }; }
   if (lastLo) lastLo.delete(); lastLo = m;
   return {};
 }
+// Cartas JÁ na mesa no "Analisar tapete": a carta entrava na referência de casa vazia (empty/refTop) e a borda dela
+// virava o "verso impresso" (refFrame) -> a casa nunca era vista como ocupada e o monstro nunca aparecia (reproduzido:
+// cadastro com Bahamut e C101 na mesa = nenhum monstro). Aqui, logo após o cadastro, com um quadro em alta resolução:
+// em cada Zona de Monstro, borda de carta + arte reconhecida (mesmo critério da identificação) = carta de verdade.
+// A referência de vazio dessa casa passa a vir de outra Zona de Monstro vazia (mesmo desenho impresso).
+function scanInit(msg) {
+  const hi = bitmapToMat(msg.bmp), s = hi.cols / lastLo.cols, occ = [], dbg = [];
+  const goodArt = (x) => x && x.best && x.best.score >= ID_ART_MIN && x.second.score <= x.best.score / 3;
+  try {
+    if (cardIndex && !reg.virtual) for (const [k, z] of Object.entries(reg.zones)) {
+      if (!/^MONSTER_/.test(k)) continue;
+      let f = null; try { f = findCardNear(lastLo, lastHg, z.k, z.rr); } catch (e) { /* sem borda */ }
+      if (!f) { dbg.push(k + ':sem borda'); continue; }
+      if (Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) { dbg.push(k + ':longe'); continue; }
+      let r = null;
+      for (const c of cardVariants(f)) {
+        let x = null; try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, c, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
+        if (x && (!r || x.best.score > r.best.score)) r = x;
+        if (goodArt(r)) break;
+      }
+      dbg.push(k + ':' + (r ? r.best.name + ' ' + r.best.score + '/' + r.second.score : '-'));
+      if (goodArt(r)) occ.push({ k, f, best: { passcode: r.best.passcode, name: r.best.name, score: r.best.score } });
+    }
+  } finally { hi.delete(); }
+  const freeK = Object.keys(reg.zones).filter((k) => /^MONSTER_/.test(k) && !occ.some((o) => o.k === k));
+  for (const o of occ) {
+    const z = reg.zones[o.k];
+    // casa vazia mais próxima (luz mais parecida)
+    const src = freeK.slice().sort((a, b) => Math.abs(reg.zones[a].k - z.k) - Math.abs(reg.zones[b].k - z.k))[0];
+    if (!src) { o.semRef = true; continue; }
+    const zs = reg.zones[src];
+    if (refTop[o.k]) refTop[o.k].delete();
+    refTop[o.k] = refTop[src].clone();
+    empty[o.k] = Float32Array.from(empty[src]);
+    const pf = refFrame[src];
+    refFrame[o.k] = pf ? { ...pf, gk: pf.gk + (z.k - zs.k), gr: pf.gr + (z.rr - zs.rr) } : null;
+  }
+  return { dbg: dbg.join(' '), cards: occ.filter((o) => !o.semRef).map((o) => ({ k: o.k, def: !!o.f.def, best: o.best })) };
+}
+
 const queue = [];
 let running = false;
 async function pump() {
@@ -276,7 +344,8 @@ async function pump() {
       else if (!reg) out = { error: "sem cadastro" };
       else if (msg.type === "frame") out = onFrame(msg);
       else if (msg.type === "identify") out = identify(msg);
-      else if (msg.type === "findCard") { const f = findCardAt(msg.k); out = { k: msg.k, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff } : null }; }
+      else if (msg.type === "scanInit") out = scanInit(msg);
+      else if (msg.type === "findCard") { const f = findCardAt(msg.k); out = { k: msg.k, purpose: msg.purpose, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff } : null }; }
       else if (msg.type === "reanchor") { const f = lastFound[msg.k]; if (f && cards[msg.k]) anchorCard(msg.k, f); out = { k: msg.k }; }
       else if (msg.type === "dropCard") { dropCard(msg.k); out = { k: msg.k }; }
       else if (msg.type === "fixedCam") { fixedCam = msg.on; deformRun = null; out = {}; }

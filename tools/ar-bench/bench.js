@@ -2,6 +2,8 @@
  * Uso: node tools/ar-bench/bench.js FOTO_DO_TAPETE_VAZIO.jpg [pasta web-ar-teste] [--fps 6] [--seg 50] [--vel 1] [--quadros out.json]
  *   --salto T:daz:del:dd[:dur]  salto brusco da câmera no instante T (levantar/girar rápido); mede quadros até recuperar
  *   --oclusao T:dur             cobre o tapete (mão/sombra) de T por dur s
+ *   --corrompe T:dk             no instante T a pose do worker é deslocada dk colunas (rastreio seguindo um erro)
+ *   --deck                      Deck e Deck Extra (pilhas de 30 mm) nas casas de deck, já no cadastro
  * A foto (tapete vazio, sua metade inteira) vira uma textura plana em mm. Uma câmera virtual (FOV 68°, 800 × 450) anda
  * em volta dela: azimute ±20°, elevação 40–60°, distância 35–55 cm, tremor de mão, giro e inclinação, borrão de
  * movimento e ruído. Cada quadro passa pelo vision-worker.js de verdade (o mesmo do celular), com o cadastro feito
@@ -44,7 +46,23 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
   const D = Math.PI / 180, C = [3 * pX, 0.4 * pY, 0];
   // --salto T:daz:del:dd  (+ opcional :dur) = a câmera dá um salto de uma vez (levantar/girar rápido) no instante T (s), por
   // dur segundos (padrão: fica); --oclusao T:dur cobre o tapete com um retângulo escuro (mão/sombra) de T por dur s
+  const CORR = opt("--corrompe") ? opt("--corrompe").split(":").map(Number) : null;   // T:dk -> pose do worker deslocada dk colunas (grade presa no lugar errado)
   const SALTO = opt("--salto") ? opt("--salto").split(":").map(Number) : null, OCL = opt("--oclusao") ? opt("--oclusao").split(":").map(Number) : null;
+  let lastRt = null;
+  // --deck: Deck e Deck Extra (pilhas de 30 mm de altura, capas azuis) nas casas MAIN_DECK (6,1) e EXTRA_DECK (0,1)
+  const DECK = args.includes("--deck");
+  function drawDecks(fr) {
+    const { R, tt } = lastRt, prj = ([X, Y, Z]) => { const c = R.map((r, i) => r[0] * X + r[1] * Y + r[2] * Z + tt[i]); return [f * c[0] / c[2] + W / 2, f * c[1] / c[2] + H / 2]; };
+    for (const [k, rr] of [[0, 1], [6, 1]]) {
+      const cx = k * pX, cy = rr * pY, hw = 33, hl = 46, h = 30;
+      const b = [[-hw, -hl], [hw, -hl], [hw, hl], [-hw, hl]].map(([x, y]) => [cx + x, cy + y]);
+      const bot = b.map(([x, y]) => prj([x, y, 0])), top = b.map(([x, y]) => prj([x, y, -h]));
+      const poly = (pts, col) => { const m = cv.matFromArray(pts.length, 1, cv.CV_32SC2, pts.flat().map(Math.round)); const v = new cv.MatVector(); v.push_back(m); cv.fillPoly(fr, v, col); m.delete(); v.delete(); };
+      for (let i = 0; i < 4; i++) poly([bot[i], bot[(i + 1) % 4], top[(i + 1) % 4], top[i]], new cv.Scalar(25, 35, 120, 255));
+      poly(top, new cv.Scalar(45, 70, 200, 255));
+      for (let i = 0; i < 4; i++) cv.line(fr, new cv.Point(...top[i].map(Math.round)), new cv.Point(...top[(i + 1) % 4].map(Math.round)), new cv.Scalar(150, 170, 255, 255), 1);
+    }
+  }
   function pose(t) {
     const tj = t; t *= VEL;
     const jump = SALTO && tj >= SALTO[0] && (!SALTO[4] || tj < SALTO[0] + SALTO[4]) ? SALTO : null;
@@ -56,6 +74,7 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
     const z = n3(tg.map((x, i) => x - P[i])); let x = n3(cr(z, [0, 0, -1])); let y = cr(z, x);
     const xr = x.map((v, i) => Math.cos(roll) * v + Math.sin(roll) * y[i]), yr = y.map((v, i) => -Math.sin(roll) * x[i] + Math.cos(roll) * v);
     const R = [xr, yr, z], tt = R.map((row) => -(row[0] * P[0] + row[1] * P[1] + row[2] * P[2]));
+    lastRt = { R, tt };
     return mul3(K, [R[0][0], R[0][1], tt[0], R[1][0], R[1][1], tt[1], R[2][0], R[2][1], tt[2]]);   // mundo(X,Y,1) -> imagem
   }
   const gridToWorld = [pX, 0, 0, 0, pY, 0, 0, 0, 1], texToWorld = [1 / PX, 0, gk0 * pX, 0, 1 / PX, gr0 * pY, 0, 0, 1];
@@ -63,6 +82,7 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
   function render(t, prevGt) {
     const Hw = pose(t), Gt = mul3(Hw, gridToWorld), Hm = cv.matFromArray(3, 3, cv.CV_64F, mul3(Hw, texToWorld));
     const fr = new cv.Mat(); cv.warpPerspective(tex, fr, Hm, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(25, 22, 20, 255)); Hm.delete();
+    if (DECK) drawDecks(fr);
     if (prevGt) {                                           // borrão de movimento: ~15% do deslocamento entre leituras
       const a = applyH(Gt, 3, 0.5), b = applyH(prevGt, 3, 0.5), dx = a[0] - b[0], dy = a[1] - b[1], L = Math.round(0.15 * Math.hypot(dx, dy));
       if (L >= 2) { const k = cv.Mat.zeros(2 * L + 1, 2 * L + 1, cv.CV_32F); const ux = dx / Math.hypot(dx, dy), uy = dy / Math.hypot(dx, dy);
@@ -88,6 +108,7 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
   let shownHg = reg.H, prevGt0 = first.Gt, rej = 0, prev = first.Gt, lost = 0, held = 0, n = 0, ms = 0; const E = [], J = []; let lastE = null; const frames = [];
   for (let i = 1; i <= FPS * SEG; i++) {
     const t = i / FPS, { fr, Gt } = render(t, prev); prev = Gt;
+    if (CORR && Math.abs(t - CORR[0]) < 0.5 / FPS) vm.runInThisContext(`lastHtrack = mul3(lastHtrack, mul3(reg.H, mul3([1, 0, ${CORR[1]}, 0, 1, 0, 0, 0, 1], inv3(reg.H))));`);
     const states = {}; for (const k of Object.keys(plain.zones)) states[k] = null;
     const t0 = performance.now(); const res = await send({ type: "frame", bmp: bmpOf(fr), Hgyro: null, states }); ms += performance.now() - t0; n++;
     if (res && res.T) for (const k in res.T) TT[k] = (TT[k] || 0) + res.T[k];
@@ -102,7 +123,7 @@ const FPS = +opt("--fps", 6), SEG = +opt("--seg", 50), VEL = +opt("--vel", 1), W
   }
   const avg = (a) => a.reduce((s, x) => s + x, 0) / Math.max(1, a.length), p95 = (a) => [...a].sort((x, y) => x - y)[Math.floor(0.95 * (a.length - 1))] || 0;
   const q = Math.floor(E.length / 5);
-  const T0 = SALTO ? SALTO[0] : OCL ? OCL[0] + OCL[1] : null; let rec = null, worst = 0, after = 0;
+  const T0 = SALTO ? SALTO[0] : OCL ? OCL[0] + OCL[1] : CORR ? CORR[0] : null; let rec = null, worst = 0, after = 0;
   if (T0 != null) { const i0 = Math.round(T0 * FPS); for (let i = i0; i < E.length; i++) { worst = Math.max(worst, E[i]); if (rec == null && E[i] < 15) rec = i - i0; } after = avg(E.slice(Math.min(E.length - 1, i0 + 8 * FPS))); }
   const res = { versao: path.basename(DIR), passo_mm: [pX.toFixed(1), pY.toFixed(1)], cadastro_mm: +regErr.toFixed(1), erro_medio_mm: +avg(E).toFixed(1), erro_p95_mm: +p95(E).toFixed(1), erro_max_mm: +Math.max(...E).toFixed(1),
     tremor_medio_mm: +avg(J).toFixed(2), tremor_p95_mm: +p95(J).toFixed(2), deriva_mm: +(avg(E.slice(-q)) - avg(E.slice(0, q))).toFixed(1), perdidos: lost, parados: held, casas_ignoradas: rej, quadros: n, ms_quadro: +(ms / n).toFixed(0), ...(T0 != null ? { quadros_ate_recuperar: rec, erro_max_apos_evento_mm: +worst.toFixed(0), erro_medio_8s_depois_mm: +after.toFixed(1) } : {}) };

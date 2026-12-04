@@ -332,17 +332,18 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.14.2");
+const vision = new Worker("vision-worker.js?v=1.15");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
   const m = e.data;
   if (m.error) console.warn("visão:", m.type, m.error, m.stack || "");
   if (m.type === "init") { visionReady = true; if (!m.hasIndex) console.warn("visão: sem índice de cartas"); updateButtons(); }
-  else if (m.type === "register" && !m.error) regSent = true;
+  else if (m.type === "register" && !m.error) { regSent = true; scanInitialCards(); }
+  else if (m.type === "scanInit" && !m.error) onInitialCards(m);
   else if (m.type === "frame") { visionBusy = false; if (!m.error) onVision(m); }
   else if (m.type === "identify") onIdentified(m);
-  else if (m.type === "findCard") onFoundCard(m);
+  else if (m.type === "findCard") { if (m.purpose === "gone") goneBusy = false; onFoundCard(m); }
 };
 vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na visão em segundo plano: " + e.message, "bad"); };
 vision.postMessage({ type: "init" });
@@ -357,6 +358,22 @@ function sendRegistration(m, r) {
     vision.postMessage({ type: "register", bmp, reg: plain, pitch: PITCH_MM }, [bmp]);
     vision.postMessage({ type: "fixedCam", on: fixedCam });
   });
+}
+// Cartas que já estavam na mesa no cadastro: o worker confere (borda + arte) e devolve as casas ocupadas.
+async function scanInitialCards() {
+  if (!video.videoWidth) return;
+  let bmp; try { bmp = await createImageBitmap(video); } catch (e) { return; }
+  vision.postMessage({ type: "scanInit", bmp }, [bmp]);
+}
+function onInitialCards(m) {
+  console.log("cartas no cadastro:", JSON.stringify(m.cards), m.dbg || "");
+  for (const c of m.cards || []) {
+    const t = track[c.k]; if (!t || t.state) continue;
+    const st = c.def ? "DEF" : "ATK";
+    t.state = st; t.since = performance.now(); t.pend = null; t.n = 0;
+    onZoneChange(c.k, null, st);
+  }
+  if (m.cards && m.cards.length) setStatus(`Cartas já na mesa: ${m.cards.map((c) => c.best.name).join(", ")}.`, "ok");
 }
 async function pumpVision(t) {
   if (!reg || !visionReady || !regSent || visionBusy || t - lastProc < PROC_MS || !video.videoWidth) return;
@@ -382,7 +399,7 @@ $("btn-fixcam").addEventListener("click", () => {
   setStatus(fixedCam ? "Câmera parada: a grade não se mexe mais. Desligue se for mover o celular." : "Câmera parada desligada: a grade volta a seguir o tapete.", "ok");
 });
 
-let rejected = 0, lastVis = null, heldRun = 0, trackLost = false;
+let rejected = 0, lastVis = null, heldRun = 0, trackLost = false, goneBusy = false;
 function onVision(m) {
   const tf = vision.lastT;
   if (Diag.on && Diag.frames.length) { const f = Diag.frames[Diag.frames.length - 1]; if (!f.res) f.res = { ok: m.ok, H: m.H, held: m.held, flow: m.flow, inliers: m.inliers, rejected: m.rejected, lostN: m.lostN, zn: m.zn, T: m.T, obs: m.obs }; }
@@ -424,8 +441,10 @@ function onVision(m) {
   const tNow = performance.now();
   for (const [k, key] of Object.entries(m.obs)) {
     const t = track[k];
-    if (key != null) { t.goneN = 0; continue; }
-    if (t.state && t.pos && summonZone(k) && !(t.mot >= STILL_MAX) && tNow - (t.goneAsk || 0) > 120) { t.goneAsk = tNow; vision.postMessage({ type: "findCard", k, purpose: "gone" }); }
+    if (key != null) { t.goneN = 0; t.emptyN = 0; continue; }
+    t.emptyN = (t.emptyN || 0) + 1;
+    // 2 leituras "vazia" seguidas e no máximo 1 pedido na fila (cada um custa ~100 ms no worker do celular)
+    if (t.state && t.pos && summonZone(k) && t.emptyN >= 2 && !(t.mot >= STILL_MAX) && !goneBusy && tNow - (t.goneAsk || 0) > 200) { t.goneAsk = tNow; goneBusy = true; vision.postMessage({ type: "findCard", k, purpose: "gone" }); }
   }
   checkPositions();
   const nowT = performance.now(); fps = 0.8 * fps + 0.2 * (1000 / Math.max(PROC_MS, nowT - (onVision.lastT || nowT - 1000))); onVision.lastT = nowT;
@@ -505,7 +524,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.14.2")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.15")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
