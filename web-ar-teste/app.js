@@ -325,7 +325,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.12");
+const vision = new Worker("vision-worker.js?v=1.13");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -385,13 +385,12 @@ function onVision(m) {
     return;
   }
   lost = 0;
-  if (m.rejected) {
-    if (++rejected >= 12) setStatus("Não estou conseguindo reencontrar a sua metade. Volte o celular para a posição do cadastro ou toque em Recadastrar.", "warn");
-    return;
-  }
-  rejected = 0; lastSentT = tf;
+  if (m.rejected) {                                              // imagem ruim para ler casas: só a pose vale
+    if (++rejected >= 12) setStatus("Imagem tremida/escura: segure o celular mais firme para ler as cartas.", "warn");
+  } else rejected = 0;
+  lastSentT = tf;
   // conferência do giroscópio: a previsão desde a leitura anterior tem que chegar mais perto que "não mexer"
-  if (lastVis && !m.held) {
+  if (lastVis && !m.held && !m.rejected) {
     const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
     Gyro.calibrate(lastVis.t, tf, lastVis.H, m.H, ref, proc.width, proc.height, applyFov());
   }
@@ -399,6 +398,7 @@ function onVision(m) {
   visPose = { H: m.H, q: tf };
   lastHg = m.Hg;
   readZones = zonesFor(m.H);
+  if (m.rejected) return;
   for (const [k, key] of Object.entries(m.obs)) {
     const t = track[k], mot = m.mot[k]; t.mot = mot;
     if (key === t.state) { t.pend = null; t.n = 0; continue; }
@@ -486,7 +486,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.12")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.13")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }

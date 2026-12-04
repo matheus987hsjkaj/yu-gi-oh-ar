@@ -27,7 +27,8 @@
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
 ## Estado (2026-11-29)
-- `main` = v1.6. `wip-v1.7` = v1.12 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- `main` = v1.6. `wip-v1.7` = v1.13 (Pages aponta para `wip-v1.7`). Git do PC: identidade configurada só no repo; antes de editar no PC, `git pull`.
+- v1.13 (estabilidade): causa raiz = guarda de deformação comparava com o quadro anterior (área/proporção ≤ 15%) e travava a grade quando o celular aproximava/girava rápido ("parado" + quadro de partida velho → fluxo falha → só ORB salvava); quadro com muitas casas mudando (borrão) jogava fora a pose. Agora: `poseOk` (K⁻¹·H em mm: colunas mesmo tamanho e perpendiculares, comparado ao cadastro) + salto ≤ 60%; quadro borrado mantém a pose e só ignora as casas. Banco `tools/ar-bench/bench.js FOTO [pasta] --fps --vel --seg` (câmera virtual 6 DoF, borrão, ruído; mede mm nas casas de monstro). 3 fps vel 2: erro médio 29 → 6,7 mm, p95 97 → 7, máx 121 → 7,6; 2 fps vel 3: 52 → 9,4 mm. Erro restante ≈ cadastro (6,6 mm).
 - v1.12: Xyz Remora no índice pela foto do usuário (`add_cards.py --img/--name/--type`; passcode agora número): reconhecida em print do app (26 × 1); Shark Drake (print) 76 × 2. Carta achada: bordas sem o verso impresso (≤ 12 mm do cadastro) → senão diferença. Conferência de posição a cada 0,25 s sem exigir imagem parada; 3 conferências sem carta → monstro sai (headless 1,8 s). Headless: Drake deitada fica em Defense_Idle (30 s).
 - v1.11.2: `bahamut_shark` (440556) na config; modelo carregado com o nome da carta ("Bahamut_Shark.glb") liga sozinho (`AR3D.hasModel`); `ar3d.js` importava `modelos-config.js?v=1.9` (cache) e o worker baixava `cartas-indice.json` sem versão: agora com a versão. Headless: arquivo Bahamut_Shark.glb + Bahamut reconhecida → Idle.
 - v1.11.1: Menu → "Gravar diagnóstico (20 s)" baixa .json com quadros de 800 px (JPEG), respostas do worker, cadastro, ids e eventos do sensor (headless: 192 quadros, ok); rastreio perdido não troca o quadro de partida do fluxo e tenta `refAlign` a cada quadro; ORB a cada 4 quadros perdidos. v1.11 no Poco: 1,7 leituras/s, 256 ms, "parado", grade deslocada, giroscópio 102% (não liga).
@@ -81,6 +82,8 @@
 - Posição ATK/DEF pela forma da casa (`readZone`) erra com carta deitada em perspectiva; usar a carta achada.
 
 ## Próximos passos
+- Estabilidade: reduzir erro do cadastro (6,6 mm no banco); conferir `poseOk` contra grade torta (não testado); atraso da tela sem giroscópio (pose chega 100–250 ms depois do vídeo).
+- Depois (pedido do usuário): ARCore/ARKit automático (iPhone Safari não tem WebXR AR) e biblioteca de modelos .glb hospedada com cache (regra atual: .glb fora do repo — confirmar).
 0. Pedir ao usuário o .json de "Gravar diagnóstico" e reproduzir no Node (quadros + `reg`) para achar por que o rastreio se perde no Poco.
 1. Usuário testa v1.8 no Poco: Analisar tapete de perto, carta deitada/girar, modelos via "Carregar meus modelos", Modo óculos. Se ok: merge no `main` e Pages de volta para `main`.
    - Campo fixo de verdade/andar em volta no Poco (sem ARCore): só com rastreio próprio (sem WebXR) ou outro aparelho; Quest 3 (Unity) é o alvo final.

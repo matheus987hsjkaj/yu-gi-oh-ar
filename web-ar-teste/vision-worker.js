@@ -11,7 +11,7 @@
 "use strict";
 importScripts("lib/opencv-4.10.0.js", "mat.js" + self.location.search);   // mesma versão do worker (cache do celular)
 
-const WEAK_INLIERS = 40, HOLD_PX = 4, DEFORM_MAX = 0.15, DEFORM_CONFIRM = 5, MAX_SIMULTANEOUS = 6;
+const WEAK_INLIERS = 40, HOLD_PX = 4, DEFORM_MAX = 0.6, DEFORM_CONFIRM = 5, MAX_SIMULTANEOUS = 6;
 const ORB_EVERY = 15, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5;
 const ID_MIN = 12, ID_ART_MIN = 10;
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -38,7 +38,25 @@ function refCorners() { return [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], r
 function cornerMove(Ha, Hb) { return Math.max(...refCorners().map((p) => { const a = apH(Ha, p), b = apH(Hb, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); })); }
 function corrected(Htrack) { return mul3(Htrack, mul3(reg.H, mul3([1, 0, gOff[0], 0, 1, gOff[1], 0, 0, 1], inv3(reg.H)))); }
 function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
+// Grade plausível? Um tapete plano visto por uma câmera dá H = K·[r1 r2 t]·escala: as duas primeiras colunas de
+// K⁻¹·H (em mm) têm o mesmo tamanho e são perpendiculares, de QUALQUER ângulo. Grade torta/espelhada quebra isso.
+// Compara com o próprio cadastro (absorve erro de FOV do aparelho). Antes a guarda comparava com o quadro anterior
+// (área/proporção ≤ 15%) e travava a grade sempre que o celular aproximava, afastava ou girava rápido.
+const HFOV_DEG = 68;
+function shapeOf(Htrack, W, Hh) {
+  const f = W / 2 / Math.tan((HFOV_DEG * Math.PI) / 360), Ki = [1 / f, 0, -W / 2 / f, 0, 1 / f, -Hh / 2 / f, 0, 0, 1];
+  const M = mul3(Ki, mul3(mul3(Htrack, reg.H), [1 / PITCH_MM[0], 0, 0, 0, 1 / PITCH_MM[1], 0, 0, 0, 1]));
+  const c1 = [M[0], M[3], M[6]], c2 = [M[1], M[4], M[7]], n1 = Math.hypot(...c1), n2 = Math.hypot(...c2);
+  return { ratio: n1 / n2, cos: (c1[0] * c2[0] + c1[1] * c2[1] + c1[2] * c2[2]) / (n1 * n2), front: M[8] * Math.sign(M[8] || 1) > 0 };
+}
+let shape0 = null;
+function poseOk(Hnew) {
+  if (!shape0) return true;
+  const s = shapeOf(Hnew, shape0.W, shape0.H);
+  return Math.abs(Math.log(s.ratio / shape0.ratio)) < 0.3 && Math.abs(s.cos - shape0.cos) < 0.3;
+}
 function deformOk(Hnew) {
+  if (!poseOk(Hnew)) return false;
   const qn = refCorners().map((p) => apH(Hnew, p)), qo = refCorners().map((p) => apH(lastHtrack, p));
   if (quadDeform(qn, qo) <= DEFORM_MAX) { deformRun = null; return true; }
   deformRun = deformRun && quadDeform(qn, deformRun.q) <= DEFORM_MAX ? { q: qn, n: deformRun.n + 1 } : { q: qn, n: 1 };
@@ -142,16 +160,18 @@ function onFrame(msg) {
     obs[k] = o.occupied ? o.position : null; patches[k] = patch;
   }
   const changing = Object.keys(obs).filter((k) => obs[k] !== (msg.states[k] || null)).length;
-  if (changing > MAX_SIMULTANEOUS) { acceptKey(tracker, prop.r, false); m.delete(); gray.delete(); return { ok: true, rejected: true }; }
-  acceptKey(tracker, prop.r, true);
-  for (const k of Object.keys(obs)) { mot[k] = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k]; }
+  // Muitas casas "mudando" ao mesmo tempo = imagem borrada/escura, não cartas: as CASAS desse quadro não valem,
+  // mas a POSE vale (antes o quadro inteiro era jogado fora e a grade ficava parada enquanto o celular andava).
+  const rejected = changing > MAX_SIMULTANEOUS;
+  acceptKey(tracker, prop.r, !rejected);
+  if (!rejected) for (const k of Object.keys(obs)) { mot[k] = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k]; }
   T.zones = performance.now() - t0;
   lastHtrack = prop.r.Htrack; lastHg = mul3(prop.r.H, reg.H);
   if (lastLo) lastLo.delete(); lastLo = m;
   // Só troca o quadro de partida do fluxo quando a pose dele foi medida. Se a grade ficou "parada" (rastreio falhou),
   // o quadro novo não combina com a pose antiga e o fluxo seguinte partiria de pontos errados (grade deslocada de vez).
   if (prop.r.held && !fixedCam) gray.delete(); else { if (prevGray) prevGray.delete(); prevGray = gray; }
-  return { ok: true, H: prop.r.H, Hg: lastHg, obs, mot, held: !!prop.r.held, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
+  return { ok: true, rejected, H: prop.r.H, Hg: lastHg, obs: rejected ? {} : obs, mot, held: !!prop.r.held, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
 }
 
 // ---------------------------------------------------------------- cartas
@@ -231,6 +251,7 @@ function register(msg) {
   buildRegPts();
   if (prevGray) prevGray.delete(); prevGray = new cv.Mat(); cv.cvtColor(m, prevGray, cv.COLOR_RGBA2GRAY);
   if (refGray) refGray.delete(); refGray = prevGray.clone();
+  shape0 = null; if (!reg.virtual) { const s = shapeOf([1, 0, 0, 0, 1, 0, 0, 0, 1], m.cols, m.rows); shape0 = { ...s, W: m.cols, H: m.rows }; }
   if (lastLo) lastLo.delete(); lastLo = m;
   return {};
 }
