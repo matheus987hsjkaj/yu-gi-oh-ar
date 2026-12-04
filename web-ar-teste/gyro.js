@@ -51,6 +51,11 @@ const Gyro = (() => {
   function rotH(q0, q1, W, H, hfovDeg, v) {
     let M = qToM(qMul(qConj(q1), q0));
     if (v && v.inv) M = [M[0], M[3], M[6], M[1], M[4], M[7], M[2], M[5], M[8]];
+    if (v && v.rz) {                                        // tela girada em relação ao que o navegador informou
+      const a = (v.rz * Math.PI) / 180, c = Math.round(Math.cos(a)), s = Math.round(Math.sin(a)), Rz = [c, -s, 0, s, c, 0, 0, 0, 1], Rt = [c, s, 0, -s, c, 0, 0, 0, 1];
+      const mm = (x, y) => { const r = new Array(9).fill(0); for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i * 3 + j] += x[i * 3 + k] * y[k * 3 + j]; return r; };
+      M = mm(Rz, mm(M, Rt));
+    }
     const sg = (v && v.S) || [1, 1, 1], c = [1, -1, -1];      // eixos three.js -> OpenCV (y para baixo, z para a frente)
     const R = M.map((x, i) => x * c[Math.floor(i / 3)] * c[i % 3] * sg[Math.floor(i / 3)] * sg[i % 3]);
     const f = (W / 2) / Math.tan((hfovDeg * D) / 2), cx = W / 2, cy = H / 2;
@@ -66,8 +71,10 @@ const Gyro = (() => {
   // Calibração no próprio aparelho: atraso do sensor em relação ao vídeo e sinais dos eixos variam entre celulares.
   // Cada leitura da câmera com movimento testa 56 variantes; usa a que mais acerta, se acertar bem mais que "parado".
   const CANDS = [];
-  for (const off of [-60, -30, 0, 30, 60, 90, 120]) for (const S of [[1, 1, 1], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]]) for (const inv of [false, true]) CANDS.push({ off, S, inv });
-  let cur = CANDS.find((c) => c.off === 0 && !c.inv && c.S[0] === 1 && c.S[1] === 1), samples = [], ratio = null;
+  // Poco no app (WebView): dados chegam, mas o melhor das 56 variantes antigas errava 163–189% do "parado" -> faltavam
+  // atrasos maiores (o quadro mostrado é bem posterior à captura) e tela girada (paisagem informada diferente).
+  for (const off of [-240, -180, -120, -60, -30, 0, 30, 60, 120]) for (const S of [[1, 1, 1], [-1, -1, 1], [-1, 1, -1], [1, -1, -1]]) for (const inv of [false, true]) for (const rz of [0, 90, -90, 180]) CANDS.push({ off, S, inv, rz });
+  let cur = CANDS.find((c) => c.off === 0 && !c.inv && !c.rz && c.S[0] === 1 && c.S[1] === 1), samples = [], ratio = null;
   function calibrate(t0, t1, Hprev, Hmeas, pts, W, H, hfovDeg) {
     if (!hist.length) return;
     const ap = (M, p) => { const w = M[6] * p[0] + M[7] * p[1] + M[8]; return [(M[0] * p[0] + M[1] * p[1] + M[2]) / w, (M[3] * p[0] + M[4] * p[1] + M[5]) / w]; };

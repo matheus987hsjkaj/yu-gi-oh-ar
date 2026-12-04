@@ -297,9 +297,10 @@ $("btn-rec").addEventListener("click", () => {
   setTimeout(() => {
     Diag.on = false; const gyro = Gyro.record(false);
     const data = { v: document.title, ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], fov: applyFov(), pitch: PITCH_MM, reg: Diag.reg, frames: Diag.frames, ids: Diag.ids, gyro, gyroVariant: Gyro.variant(), why: Gyro.why() };
-    const a = document.createElement("a"), d = new Date();
-    a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" }));
-    a.download = `diagnostico-${d.getHours()}h${String(d.getMinutes()).padStart(2, "0")}.json`; a.click();
+    const d = new Date(), name = `diagnostico-${d.getHours()}h${String(d.getMinutes()).padStart(2, "0")}.json`;
+    // no app Android (WebView) o download por link não funciona: o app salva em Downloads
+    if (window.YgoApp && YgoApp.saveText) { const ok = YgoApp.saveText(name, JSON.stringify(data)); setStatus(ok ? `Diagnóstico salvo em Downloads/${name}` : "Falha ao salvar o diagnóstico.", ok ? "ok" : "bad"); }
+    else { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: "application/json" })); a.download = name; a.click(); }
     $("btn-rec").textContent = `Gravar diagnóstico (20 s) — salvo (${Diag.frames.length} quadros)`;
   }, 20000);
 });
@@ -332,7 +333,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.15");
+const vision = new Worker("vision-worker.js?v=1.15.1");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -498,6 +499,9 @@ function onFoundCard(m) {
   // sem carta na casa (pela diferença com a casa vazia) em 3 conferências seguidas: tiraram a carta → monstro sai.
   // Antes só a leitura da casa tirava o monstro, e ela espera a imagem parar (com o celular na mão demorava muito).
   if (!f) {
+    // só conta se a LEITURA DA CASA também diz vazia (2 sinais independentes). Antes bastava a busca da carta falhar
+    // (grade um pouco deslocada, reflexo) e o monstro de uma casa ainda ocupada sumia.
+    if (!(t.emptyN >= 1)) { t.goneN = 0; return; }
     t.goneN = (t.goneN || 0) + 1;
     if (t.goneN >= GONE_CONFIRM) { const old = t.state; t.state = null; t.pend = null; t.goneN = 0; onZoneChange(k, old, null); setStatus("Carta retirada.", "ok"); }
     return;
@@ -524,7 +528,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.15")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.15.1")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
