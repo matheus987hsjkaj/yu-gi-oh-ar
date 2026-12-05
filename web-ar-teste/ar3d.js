@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.34";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.35";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -389,7 +389,11 @@ function animate(d) {
     if (s.halo) s.halo.rotation.z += d * 0.8;
   }
 }
-function tick() {
+let tickLast = 0;
+const FRAME_MIN_MS = 30;      // 3D a ~30/s: a imagem da câmera chega a ≤ 15/s; desenhar a 60/s só esquentava o aparelho
+function tick(t) {
+  if (t - tickLast < FRAME_MIN_MS) return;
+  tickLast = t;
   animate(clock.getDelta());
   if (grid) renderer.render(scene, camera);
 }

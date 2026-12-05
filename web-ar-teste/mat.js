@@ -927,6 +927,22 @@ function findCardByDiff(rgba, Hg, gk, gr, ref, tol = 1) {
   const [k, r] = R.toGrid(best.x, best.y);
   return { gk: k, gr: r, th: best.th, s: best.s, l: best.l, def: Math.abs(Math.cos(best.th)) > Math.abs(Math.sin(best.th)), byDiff: true };
 }
+/** Carta DEITADA numa casa: as pontas dela (86 mm) saem pelos DOIS lados da moldura (55 mm), onde o cadastro tem só o vão escuro.
+ * m = menor das 2 frações de pixels mudados nas faixas |x| 31–39 mm (melhor deslocamento ±8 mm). Medido (800 px): deitadas
+ * 0,66–0,96 (11h03, M2/M4); cartas em pé ≤ 0,52 (10h54_1, M1–M4). Mão na casa também sobe: quem usa exige leituras repetidas. */
+function wingScore(rgba, Hg, gk, gr, ref) {
+  const ppm = 2, R = rectify(rgba, Hg, gk, gr, 1.1, 0.8, ppm), a = new cv.Mat(), b = new cv.Mat();
+  cv.cvtColor(R.img, a, cv.COLOR_RGBA2GRAY); cv.cvtColor(ref, b, cv.COLOR_RGBA2GRAY); R.img.delete();
+  cv.GaussianBlur(a, a, new cv.Size(7, 7), 2); cv.GaussianBlur(b, b, new cv.Size(7, 7), 2);
+  const A = a.data, B = b.data, W = a.cols, H = a.rows;
+  let sa = 0, sb = 0; for (let i = 0; i < A.length; i++) { sa += A[i]; sb += B[i]; }
+  const g = sb / Math.max(sa, 1);
+  const frac = (x0, x1) => { let n = 0, c = 0; for (let y = -22; y <= 22; y += 1) for (let x = x0; x <= x1; x += 1) {
+    const u = Math.round(W / 2 + x * ppm), v = Math.round(H / 2 + y * ppm); if (u < 0 || v < 0 || u >= W || v >= H) continue; const i = v * W + u; n++; if (Math.abs(A[i] * g - B[i]) > 25) c++; } return n ? c / n : 0; };
+  let best = null;
+  for (let sh = -8; sh <= 8; sh += 2) { const l = frac(sh - 39, sh - 31), r = frac(sh + 31, sh + 39); const m = Math.min(l, r); if (!best || m > best.m) best = { m, M: Math.max(l, r), sh }; }
+  a.delete(); b.delete(); return best;
+}
 /** Cantos da carta na imagem (para recortar e identificar), ampliados por "grow". */
 // Variações da carta achada para recortar a arte: a medida pode sair inflada por borda clara, sombra ou reflexo de um
 // lado; aí a carta real (59 × 86 mm) encosta num lado do retângulo medido. Devolve: medida, nominal no centro e
@@ -1041,4 +1057,4 @@ function quadDeform(qa, qb) {
   return Math.max(Math.abs(aa / ab - 1), Math.abs(ratio(qa) / ratio(qb) - 1));
 }
 
-if (typeof module !== "undefined") module.exports = { findCardByDiff, flowTrack, goodCorners, cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+if (typeof module !== "undefined") module.exports = { wingScore, findCardByDiff, flowTrack, goodCorners, cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };

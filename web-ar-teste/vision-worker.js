@@ -15,6 +15,7 @@ importScripts("lib/opencv-4.10.0.js", "mat.js" + VQ);
 const WEAK_INLIERS = 40, HOLD_PX = 4, DEFORM_MAX = 0.6, DEFORM_CONFIRM = 5, MAX_SIMULTANEOUS = 6;
 const ORB_EVERY = 15, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5, RELOC_INLIERS = 40;
 const ID_MIN = 12, ID_ART_MIN = 10;
+const DEF_WING_MIN = 0.6;
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 let ready = false, cardIndex = null;
@@ -437,6 +438,11 @@ function findCardAt(k) {
     if (x && (!f || f.def !== x.def)) f = x;
   }
   if (f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) f = null;
+  // Deitada que a borda/diferença não acha ou lê errado (11h03: M4 sem carta em quase todos os quadros): ver wingScore.
+  if (/^MONSTER_/.test(k) && refTop[k] && (!f || !f.def || f.ambiguous)) {
+    let w = null; try { w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
+    if (w && w.m >= DEF_WING_MIN) f = { gk: z.k + w.sh / PITCH_MM[0], gr: z.rr, th: 0, s: 59, l: 86, def: true };
+  }
   // Carta "da casa" = centro mais perto desta casa que da vizinha. Com a grade um pouco deslocada, a busca de uma casa
   // achava a carta da vizinha e a MESMA carta virava 2 monstros (print do Poco: 2 Big Jaws). A carta vizinha ainda conta
   // como "casa ocupada" (não tira monstro), mas não identifica/invoca aqui.
