@@ -366,7 +366,7 @@ const frameT = () => shownT || performance.now() - LAT_MS;
 const FAST_W = PROC_W / 2, FAST_ON = !/[?&]rapido=0/.test(location.search);
 let fastReady = false, fastBusy = 0, fusedAt = 0;
 const fastSt = { n: 0, ok: 0, skipped: 0, lat: [], ms: [] };
-const fast = FAST_ON ? new Worker("fast-track.js?v=1.44") : null;
+const fast = FAST_ON ? new Worker("fast-track.js?v=1.45") : null;
 if (fast) {
   fast.onmessage = (e) => {
     const m = e.data;
@@ -394,9 +394,34 @@ const fastInfo = () => ({ on: FAST_ON, ready: fastReady, quadros: fastSt.n, comP
   latP50: Math.round(pctl(fastSt.lat, 0.5)), latP90: Math.round(pctl(fastSt.lat, 0.9)), msP50: Math.round(pctl(fastSt.ms, 0.5)), msP90: Math.round(pctl(fastSt.ms, 0.9)) });
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.44");
+const vision = new Worker("vision-worker.js?v=1.45");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
+// 3º worker da visão (mesmo arquivo): confere ATK/DEF de TODAS as casas com monstro no mesmo quadro. No worker do rastreio só
+// cabia uma casa por ciclo (19h07/19h08: ~4 leituras/s para 6 casas). ?pos=0 volta ao rodízio antigo.
+const posWorker = new URLSearchParams(location.search).get("pos") === "0" ? null : new Worker("vision-worker.js?v=1.45&papel=pos");
+let posReady = false, posFrame = null, posSweep = 0;
+const posKs = () => Object.keys(track).filter((k) => summonZone(k) && !PENDULUM.has(k) && track[k].state && track[k].pos);
+function posOff(why) { posReady = false; posSweep = 0; console.warn("worker de posição indisponível", why); }
+if (posWorker) {
+  posWorker.onmessage = (e) => {
+    const m = e.data;
+    if (m.error) { posOff(m.error); return; }
+    if (m.type === "register") posReady = true;
+    else if (m.type === "posAll") posSweep = 0;
+    else if (m.type === "findCard") { if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "pedido-pos", k: m.k, ms: posSweep ? Math.round(performance.now() - posSweep) : null, achou: !!m.found }); onFoundCard(m); }
+  };
+  posWorker.onerror = (e) => posOff(e.message);
+  posWorker.postMessage({ type: "init" });
+}
+function sweepPositions(m, id) {
+  const f = posFrame; if (!f || f.id !== id) return;
+  posFrame = null;
+  const ks = m.ok && m.trusted ? posKs() : [];
+  if (!posReady || posSweep || !ks.length) { f.bmp.close(); return; }
+  posSweep = performance.now();
+  posWorker.postMessage({ type: "posAll", bmp: f.bmp, Hg: m.Hg, tg: m.tg, obsOK: m.obsOK, ks }, [f.bmp]);
+}
 vision.onmessage = (e) => {
   const m = e.data;
   if (m.error) console.warn("visão:", m.type, m.error, m.stack || "");
@@ -408,7 +433,7 @@ vision.onmessage = (e) => {
     if (!(performance.now() - fusedAt < 400)) SyncView.pushPose(m.tf, m.H);
     if (fast) fast.postMessage({ type: "full", tf: m.tf, H: m.H });
   } }
-  else if (m.type === "frame") { visionBusy = false; if (!m.error) onVision(m); }
+  else if (m.type === "frame") { visionBusy = false; if (!m.error) { onVision(m); sweepPositions(m, m.id); } }
   else if (m.type === "identify") onIdentified(m);
   else if (m.type === "idPrep") onIdPrep(m);
   else if (m.type === "findCard") { if (m.purpose === "gone") goneBusy = false; if (m.purpose === "pos") { if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "pedido-pos", k: m.k, ms: posBusy ? Math.round(performance.now() - posBusy) : null, achou: !!m.found }); posBusy = 0; } onFoundCard(m); }
@@ -417,7 +442,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.44&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.45&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -439,11 +464,13 @@ function onIdPrep(m) {
 let regSent = false;
 function sendRegistration(m, r) {
   regSent = false; visPose = null; visionBusy = false; SyncView.reset();
+  posReady = false; posSweep = 0;
   const img = new ImageData(new Uint8ClampedArray(m.data), m.cols, m.rows);
   createImageBitmap(img).then((bmp) => {
     const plain = { H: r.H, sPx: r.sPx, lPx: r.lPx, virtual: !!r.virtual, zones: {} };
     for (const [k, z] of Object.entries(r.zones)) plain.zones[k] = { k: z.k, rr: z.rr, quad: z.quad, center: z.center, extra: !!z.extra };
     try { Diag.reg = { jpg: diagJpeg(bmp, bmp.width, bmp.height), reg: plain, t: performance.now() }; } catch (e) { /* só diagnóstico */ }
+    if (posWorker) createImageBitmap(img).then((b) => posWorker.postMessage({ type: "register", bmp: b, reg: plain, pitch: PITCH_MM, hfov: applyFov() }, [b]));
     vision.postMessage({ type: "register", bmp, reg: plain, pitch: PITCH_MM, hfov: applyFov() }, [bmp]);
     if (fast) { fastBusy = 0; fast.postMessage({ type: "reset", H: [1, 0, 0, 0, 1, 0, 0, 0, 1], field: [plain.zones.FIELD.quad[0], plain.zones.GY.quad[1], plain.zones.MAIN_DECK.quad[2], plain.zones.EXTRA_DECK.quad[3]] }); }
     vision.postMessage({ type: "fixedCam", on: fixedCam });
@@ -453,6 +480,7 @@ function sendRegistration(m, r) {
 async function scanInitialCards() {
   if (!video.videoWidth) return;
   let bmp; try { bmp = await createImageBitmap(video); } catch (e) { return; }
+  if (posWorker) try { const b = await createImageBitmap(bmp); posWorker.postMessage({ type: "scanInit", bmp: b }, [b]); } catch (e) { posOff(e.message); }
   vision.postMessage({ type: "scanInit", bmp }, [bmp]);
 }
 function onInitialCards(m) {
@@ -475,6 +503,7 @@ async function pumpVision(t) {
   const Hgyro = lastSentT ? Gyro.between(lastSentT, tf, w, h, applyFov()) : null;
   const states = {}; for (const [k, s] of Object.entries(track)) states[k] = s.state;
   if (Diag.on) try { Diag.frames.push({ t: Math.round(tf), jpg: diagJpeg(bmp, w, h), Hgyro, states }); } catch (e) { /* só diagnóstico */ }
+  if (posReady && !posSweep && !posFrame && posKs().length) try { posFrame = { id: frameSeq + 1, bmp: await createImageBitmap(bmp) }; } catch (e) { /* sem cópia: fica para o próximo quadro */ }
   vision.postMessage({ type: "frame", id: ++frameSeq, bmp, Hgyro, states, tf, preps: prepQ.splice(0) }, [bmp]);
   vision.lastT = tf;
 }
@@ -603,7 +632,8 @@ const zoneSt = { bad: false };      // estado do ZoneLogic (pose duvidosa)
 let posTurn = 0, posLast = 0, posBusy = 0;
 function checkPositions() {
   const now = performance.now();
-  if (!window.AR3D || (posBusy && now - posBusy < 2000)) return;
+  if (posSweep && now - posSweep > 5000) posOff("sem resposta");
+  if (posReady || !window.AR3D || (posBusy && now - posBusy < 2000)) return;
   const ks = Object.keys(track).filter((k) => summonZone(k) && !PENDULUM.has(k) && track[k].state && track[k].pos);
   for (const k of ks) if (track[k].mot >= 1.6 * ZoneLogic.P.STILL_MAX) track[k].posHand = now;
   const pick = ZoneLogic.posPick(track, ks.filter((k) => !(track[k].mot >= 1.6 * ZoneLogic.P.STILL_MAX)), now, posTurn);   // mão em cima da carta: espera
@@ -658,7 +688,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.44")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.45")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }

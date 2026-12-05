@@ -438,7 +438,7 @@ function onFrame(msg) {
   // o quadro novo não combina com a pose antiga e o fluxo seguinte partiria de pontos errados (grade deslocada de vez).
   if (prop.r.held && !fixedCam) gray.delete(); else { if (prevGray) prevGray.delete(); prevGray = gray; }
   t0 = performance.now(); runPreps(msg.preps); T.prep = performance.now() - t0;
-  return { ok: true, rejected, H: prop.r.H, Hg: lastHg, obs: rejected ? {} : obs, mot, held: !!prop.r.held, lostN: failN, zn: lastZn, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
+  return { ok: true, rejected, trusted: !untrusted, tg: lastTG, obsOK: { ...lastObsOK }, H: prop.r.H, Hg: lastHg, obs: rejected ? {} : obs, mot, held: !!prop.r.held, lostN: failN, zn: lastZn, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
 }
 
 // ---------------------------------------------------------------- cartas
@@ -749,6 +749,12 @@ async function pump() {
       else if (msg.type === "idPrep") out = { k: msg.k, seq: msg.seq, job: idPrep(msg) };
       else if (msg.type === "scanInit") out = scanInit(msg);
       else if (msg.type === "findCard") { const f = findCardAt(msg.k, true, msg.purpose === "pos"); out = { k: msg.k, purpose: msg.purpose, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff, ambiguous: !!f.ambiguous } : null }; }
+      else if (msg.type === "posAll") {
+        // worker "pos": todas as casas no mesmo quadro, com a pose e a luz medidas pelo worker da visão; cada leitura sai na hora
+        const m = bitmapToMat(msg.bmp); if (lastLo) lastLo.delete(); lastLo = m; lastHg = msg.Hg; lastTG = msg.tg; lastObsOK = msg.obsOK;
+        for (const k of msg.ks) { const f = findCardAt(k, true, true); self.postMessage({ type: "findCard", k, purpose: "pos", found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff, ambiguous: !!f.ambiguous } : null }); }
+        out = {};
+      }
       else if (msg.type === "fixedCam") { fixedCam = msg.on; deformRun = null; out = {}; }
       else out = { error: "pedido desconhecido " + msg.type };
     } catch (e) { out = { k: msg.k, error: e.message, stack: e.stack }; if (msg.bmp && msg.bmp.close) try { msg.bmp.close(); } catch (_) {} }
