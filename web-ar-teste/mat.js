@@ -985,25 +985,6 @@ function thumbMatch(thumbs, rgbaHi, Hg, gk, gr, s) {
   [o, t, dst].forEach((x) => x.delete());
   return best;
 }
-const TRK_PPM = 1;
-/** Guarda a aparência da carta (vista de cima) para segui-la nos próximos quadros. */
-function cardTemplate(rgba, Hg, card) {
-  const bw = Math.abs(card.s * Math.cos(card.th)) + Math.abs(card.l * Math.sin(card.th));   // caixa da carta em mm
-  const bh = Math.abs(card.s * Math.sin(card.th)) + Math.abs(card.l * Math.cos(card.th));
-  const R = rectify(rgba, Hg, card.gk, card.gr, (bw / 2) / PITCH_MM[0], (bh / 2) / PITCH_MM[1], TRK_PPM);
-  const g = new cv.Mat(); cv.cvtColor(R.img, g, cv.COLOR_RGBA2GRAY); R.img.delete();
-  return g;
-}
-/** Acha a carta de novo perto de onde ela estava (gk, gr). Devolve { gk, gr, score }. */
-function trackCard(rgba, Hg, gk, gr, tpl) {
-  const R = rectify(rgba, Hg, gk, gr, 0.62 + tpl.cols / 2 / PITCH_MM[0], 0.45 + tpl.rows / 2 / PITCH_MM[1], TRK_PPM);
-  const g = new cv.Mat(), res = new cv.Mat(); cv.cvtColor(R.img, g, cv.COLOR_RGBA2GRAY); R.img.delete();
-  cv.matchTemplate(g, tpl, res, cv.TM_CCOEFF_NORMED);
-  const mm = cv.minMaxLoc(res); g.delete(); res.delete();
-  const [k, r] = R.toGrid(mm.maxLoc.x + tpl.cols / 2, mm.maxLoc.y + tpl.rows / 2);
-  return { gk: k, gr: r, score: mm.maxVal };
-}
-
 // ---------------------------------------------------------------- encaixar a grade nas molduras do tapete
 // Parte de uma grade aproximada (campo virtual ajustado à mão, ou análise automática meio torta) e a encaixa nas
 // molduras das 14 casas: numa vista de cima as casas viram retângulos de tamanho conhecido. 1) busca global de

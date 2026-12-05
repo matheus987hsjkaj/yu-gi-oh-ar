@@ -6,7 +6,7 @@
  *  1) fluxo óptico (Lucas-Kanade) dos cantos das molduras e cantos fortes do tapete desde o último quadro aceito,
  *     com a previsão do giroscópio como ponto de partida;
  *  2) a cada ~1 s (ou se o fluxo falhar), ORB contra o quadro do cadastro (posição absoluta: corrige a deriva);
- *  3) cartas reconhecidas como marcos fixos (gOff); guarda de deformação (15%).
+ *  3) guarda de deformação.
  */
 "use strict";
 const VQ = self.location.search.replace(/[&?]papel=\w+/, "");    // versão (cache do celular); o papel ("id") não muda os arquivos
@@ -20,10 +20,9 @@ const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 let ready = false, cardIndex = null;
 let reg = null, tracker = null, prevGray = null, lastLo = null, lastHtrack = null, lastHg = null;
-let gOff = [0, 0], fixedCam = false, deformRun = null, frameN = 0;
+let fixedCam = false, deformRun = null, frameN = 0;
 let empty = {}, lastPatch = {}, regPts = [], prevRaw = {}, stableN = 0;
 const STABLE_ACCEPT = 3;
-const cards = {}, lastFound = {};
 
 // ---------------------------------------------------------------- utilidades
 function inv3(m) {
@@ -39,7 +38,6 @@ function bitmapToMat(bmp) {
 }
 function refCorners() { return [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]]; }
 function cornerMove(Ha, Hb) { return Math.max(...refCorners().map((p) => { const a = apH(Ha, p), b = apH(Hb, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); })); }
-function corrected(Htrack) { return mul3(Htrack, mul3(reg.H, mul3([1, 0, gOff[0], 0, 1, gOff[1], 0, 0, 1], inv3(reg.H)))); }
 let zoneActive = {}, lastObsOK = {};
 // Zona visível = os 4 cantos dentro da imagem (tolerando um corte de até `cut` × o lado da casa nas comuns). Fora da imagem o recorte
 // sai preto e lia "carta"/"vazia" a esmo: agora a casa fica SEM leitura (estado mantido), não vira remoção.
@@ -286,7 +284,7 @@ function stepToward(Hfrom, Hto) {
 function proposeTracking(m, gray, Hgyro) {
   if (fixedCam) {
     const Ht = lastHtrack || I3;
-    return { r: { H: corrected(Ht), Htrack: Ht, inliers: 0, held: true, pending: null } };
+    return { r: { H: Ht, Htrack: Ht, inliers: 0, held: true, pending: null } };
   }
   frameN++; corrRaw = 0; corrUsed = 0;
   let t0 = performance.now();
@@ -355,18 +353,8 @@ function proposeTracking(m, gray, Hgyro) {
   else if (r && lastHtrack && !deformOk(r.H)) { acceptKey(tracker, r, false); r = null; }
   if (!r) { if (!lastHtrack) return null; r = { H: lastHtrack, inliers: 0, held: true, pending: null }; }
   r.Htrack = r.H;
-  const list = Object.values(cards);                // cartas reconhecidas = marcos fixos na mesa
-  if (list.length) {
-    const Hg = mul3(corrected(r.Htrack), reg.H);
-    let dk = 0, dr = 0, n = 0;
-    for (const c of list) {
-      const t = trackCard(m, Hg, c.fk, c.fr, c.tpl);
-      if (t.score >= 0.6) { dk += t.gk - c.fk; dr += t.gr - c.fr; n++; }
-    }
-    if (n) { const lim = (v) => Math.max(-0.25, Math.min(0.25, v)); const tot = (v) => Math.max(-0.5, Math.min(0.5, v));       // correção por cartas é ajuste fino: nunca mais que meia casa
-      gOff = [tot(gOff[0] + 0.7 * lim(dk / n)), tot(gOff[1] + 0.7 * lim(dr / n))]; }
-  }
-  r.H = corrected(r.Htrack);
+  // As cartas NUNCA movem a grade. Até a v1.36 cada carta reconhecida era um "marco fixo" (gOff): pegar/mover a carta
+  // arrastava o campo inteiro ~1,5 cm e ele não voltava (11h33: 0,4 px de erro até mexer na carta, depois ~14 px).
   T.corrRaw = Math.round(corrRaw); T.corrUsed = Math.round(corrUsed);
   return { r };
 }
@@ -453,13 +441,7 @@ function findCardAt(k) {
   // Pilha (Xyz: carta de cima + materiais de lado) ou mancha da diferença: quase quadrada (> 1,32 de lado longo/curto não é carta sozinha
   // 86/59 = 1,46), então a direção do lado longo — e o ATK/DEF dela — não vale. O topo da pilha é lido na identificação.
   if (f) f.ambiguous = f.l / f.s < 1.32;
-  if (f) lastFound[k] = f;
   return f;
-}
-function dropCard(k) { const c = cards[k]; if (!c) return; c.tpl.delete(); delete cards[k]; }
-function anchorCard(k, f) {
-  dropCard(k);
-  cards[k] = { fk: f.gk, fr: f.gr, tpl: cardTemplate(lastLo, lastHg, f) };
 }
 // Identificação em 2 partes. A comparação de arte é cara (0,2–1 s no celular) e, feita aqui, parava o rastreio: o campo
 // congelava a cada identificação (diagnósticos 21h43/21h44: pausas de pose de 1–4,4 s, todas durante uma identificação).
@@ -574,14 +556,13 @@ function identifyRun(job, hi) {
   const ok = byCard || (!byThumb && good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
   return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
     found: foundOut ? { gk: foundOut.gk, gr: foundOut.gr, def: foundOut.def, pile: !!(pile || byThumb), ambiguous: !pile && !byThumb && !!foundOut.ambiguous } : null, topDir, topScores, thumb: thumbC,
-    near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg, anchor: byCard ? foundOut : null };
+    near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg };
 }
 
 /** Caminho num só worker (teste/compatibilidade): prepara, compara e ancora. */
 function identify(msg) {
   const job = idPrep(msg), hi = bitmapToMat(msg.bmp);
   let out; try { out = identifyRun(job, hi); } finally { hi.delete(); }
-  if (out.anchor) anchorCard(out.k, out.anchor);
   return out;
 }
 // ---------------------------------------------------------------- mensagens
@@ -598,8 +579,7 @@ async function init() {
 function register(msg) {
   const m = bitmapToMat(msg.bmp);
   reg = msg.reg; setPitchMM(msg.pitch); if (msg.hfov > 20 && msg.hfov < 130) HFOV_DEG = msg.hfov;
-  for (const k of Object.keys(cards)) dropCard(k);
-  gOff = [0, 0]; deformRun = null; frameN = 0; lastHtrack = I3; lastHg = mul3(I3, reg.H);
+  deformRun = null; frameN = 0; lastHtrack = I3; lastHg = mul3(I3, reg.H);
   empty = {}; for (const k in lastPatch) delete lastPatch[k]; lastObsOK = {}; prevRaw = {}; stableN = 0;
   for (const [k, z] of Object.entries(reg.zones)) empty[k] = zonePatch(m, z.quad);
   zoneActive = {}; for (const [k, z] of Object.entries(reg.zones)) zoneActive[k] = !z.extra || quadInFrame(z.quad, m.cols, m.rows, 2);   // Zona Extra só vale se estava INTEIRA na imagem do cadastro (senão a referência de vazio é preta)
@@ -680,11 +660,8 @@ async function pump() {
       else if (msg.type === "frame") out = onFrame(msg);
       else if (msg.type === "identify") out = identify(msg);
       else if (msg.type === "idPrep") out = { k: msg.k, job: idPrep(msg) };
-      else if (msg.type === "idAnchor") { if (msg.f) anchorCard(msg.k, msg.f); out = { k: msg.k }; }
       else if (msg.type === "scanInit") out = scanInit(msg);
       else if (msg.type === "findCard") { const f = findCardAt(msg.k); out = { k: msg.k, purpose: msg.purpose, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff } : null }; }
-      else if (msg.type === "reanchor") { const f = lastFound[msg.k]; if (f && cards[msg.k]) anchorCard(msg.k, f); out = { k: msg.k }; }
-      else if (msg.type === "dropCard") { dropCard(msg.k); out = { k: msg.k }; }
       else if (msg.type === "fixedCam") { fixedCam = msg.on; deformRun = null; out = {}; }
       else out = { error: "pedido desconhecido " + msg.type };
     } catch (e) { out = { k: msg.k, error: e.message, stack: e.stack }; if (msg.bmp && msg.bmp.close) try { msg.bmp.close(); } catch (_) {} }

@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.36");
+const vision = new Worker("vision-worker.js?v=1.37");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -373,7 +373,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.36&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.37&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -381,7 +381,6 @@ idWorker.onmessage = (e) => {
   if (m.type === "init") { idReady = !m.error && m.hasIndex; if (!idReady) console.warn("worker de identificação indisponível", m.error || "sem índice"); return; }
   if (m.type !== "idRun") return;
   if (m.error) { console.warn("identificação:", m.error); onIdentified({ k: m.k, ok: false, error: m.error }); return; }
-  if (m.anchor) vision.postMessage({ type: "idAnchor", k: m.k, f: m.anchor });
   onIdentified(m);
 };
 idWorker.onerror = (e) => { idReady = false; console.error("worker id", e.message); };
@@ -590,7 +589,6 @@ function onFoundCard(m) {
   if (t.posN < (t.pile ? 3 : 1) * POS_CONFIRM * (t.pos === "DEF" ? 2 : 1)) return;
   t.pos = p; t.posPend = null; t.posN = 0;
   AR3D.setPosition(k, p);
-  vision.postMessage({ type: "reanchor", k });                 // a carta girou: o molde antigo não serve mais
   AR3D.setAnchor(k, [f.gk, f.gr]);
   setStatus(p === "DEF" ? "Modo de defesa." : "Modo de ataque.", "ok");
 }
@@ -608,7 +606,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.36")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.37")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -677,7 +675,7 @@ function onIdentified(m) {
 // Zonas onde aparecem monstros: as 5 de Monstro e as 2 do Pêndulo (pontas da fileira de magias).
 const PENDULUM = new Set(["ST_1", "ST_5"]);
 function summonZone(k) { return k.startsWith("MONSTER") || k.startsWith("EXTRA_MZ") || PENDULUM.has(k); }
-function dropCard(k) { vision.postMessage({ type: "dropCard", k }); if (window.AR3D) AR3D.setAnchor(k, null); }
+function dropAnchor(k) { if (window.AR3D) AR3D.setAnchor(k, null); }
 function onZoneChange(k, old, now) {
   if (!window.AR3D || !summonZone(k)) return;
   if (!old && now) {
@@ -685,7 +683,7 @@ function onZoneChange(k, old, now) {
     idState[k] = { tries: 0 };
     identifyZone(k);
   } else if (old && !now) {
-    if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; track[k].pos = null; dropCard(k);
+    if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; track[k].pos = null; dropAnchor(k);
     // Xyz: a carta que sumiu foi posta embaixo de uma pilha da casa vizinha (material). Material não é destruído: some na hora (a
     // pilha vira o monstro Xyz; ver ZoneLogic.absorbedBy). Fora disso toca o Destroy como antes.
     const by = ZoneLogic.absorbedBy(track, k, performance.now(), (j) => { const z = reg.zones[j]; return [z.k, z.rr]; }, summonZone);
