@@ -25,7 +25,7 @@ import org.opencv.video.Video
  */
 class Tracker(refGray: Mat) {
     private val ref: Mat = refGray.clone()
-    private val orb = ORB.create(1200)
+    private val orb = ORB.create(900)
     private val refKp = MatOfKeyPoint()
     private val refDesc = Mat()
     private var prev: Mat? = null
@@ -171,8 +171,8 @@ class Tracker(refGray: Mat) {
 
     companion object {
         const val MIN_POINTS = 25
-        const val REFILL_BELOW = 140
-        const val MAX_POINTS = 250
+        const val REFILL_BELOW = 110
+        const val MAX_POINTS = 180
         const val ORB_MIN = 25
     }
 }

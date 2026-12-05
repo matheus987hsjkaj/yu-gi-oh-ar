@@ -34,6 +34,8 @@ class NativePose {
     private var epoch = 0
     private var frameNo = 0L
     private var nextId = 0
+    /** Id do último bloco gerado. */
+    var lastId = 0; private set
     private var gray = Mat()
     private val orbExec = Executors.newSingleThreadExecutor()
     private val orbBusy = AtomicBoolean(false)
@@ -70,7 +72,7 @@ class NativePose {
         if (yBytes.size != w * h) yBytes = ByteArray(w * h)
         for (row in 0 until h) { b.position(row * stride); b.get(yBytes, row * w, w) }
         val full = Mat(h, w, CvType.CV_8UC1); full.put(0, 0, yBytes)
-        Imgproc.resize(full, gray, Size(WIDTH.toDouble(), Math.round(WIDTH.toDouble() * h / w).toDouble()), 0.0, 0.0, Imgproc.INTER_AREA)
+        Imgproc.resize(full, gray, Size(TRACK_WIDTH.toDouble(), Math.round(TRACK_WIDTH.toDouble() * h / w).toDouble()), 0.0, 0.0, Imgproc.INTER_LINEAR)
         full.release()
     }
 
@@ -106,11 +108,12 @@ class NativePose {
     /** Bloco anexado ao JPEG do quadro atual (que acabou de passar por onFrame) e guarda a imagem para um possível cadastro. */
     fun block(): ByteArray {
         val id = ++nextId
+        lastId = id
         val slot = if (ring.size >= RING) ring.removeFirst().gray else Mat()
         gray.copyTo(slot); ring.addLast(Held(id, slot))
         val tk = tracker
         val hm = tk?.h
-        val values = hm?.let { m -> FloatArray(9) { m.get(it / 3, it % 3)[0].toFloat() } }
+        val values = hm?.let { m -> toPage(DoubleArray(9) { m.get(it / 3, it % 3)[0] }) }
         // estado: 0 = sem referência, 1 = perdido, 2 = pose medida neste quadro
         val state = if (tk == null) 0 else if (values == null || tk.inliers < Tracker.MIN_POINTS) 1 else 2
         return encode(id, state, tk?.inliers ?: 0, epoch, values)
@@ -121,6 +124,13 @@ class NativePose {
     companion object {
         private const val TAG = "YGOPose"
         const val WIDTH = 800
+        const val TRACK_WIDTH = 640
+        /** H medida no quadro de rastreio (640) -> pixels do quadro de visão da página (800): S·H·S⁻¹. */
+        fun toPage(h: DoubleArray): FloatArray {
+            val s = WIDTH.toDouble() / TRACK_WIDTH
+            return floatArrayOf(h[0].toFloat(), h[1].toFloat(), (h[2] * s).toFloat(), h[3].toFloat(), h[4].toFloat(), (h[5] * s).toFloat(),
+                (h[6] / s).toFloat(), (h[7] / s).toFloat(), h[8].toFloat())
+        }
         private const val RING = 30
         const val BLOCK = 56
         /** "YGP1", id, estado, pontos, época (int32) e H 3×3 por linhas (float32), little-endian. */

@@ -34,6 +34,8 @@ sleep 20; alive "voltou ao AR (lente trocada: página recarrega)"
 tap "Abrir a câmera"
 sleep 15; alive "abriu a câmera do app"
 adb exec-out screencap -p > tela_ar2.png
+# vídeo desenhado pelo app (página 1.49+): tem de haver "direto N quadros/s" no log
+if adb logcat -d -s YGOCam | grep -q "direto"; then echo "OK vídeo direto"; adb logcat -d -s YGOCam | grep "direto" | tail -3; else echo "FALHA sem vídeo direto"; fi
 # protótipo nativo: congela sozinho (autotest), rastreia a câmera emulada e grava 20 s
 adb shell am start -W -n $PKG/.NativeArActivity --ez autotest true
 sleep 20; alive "AR nativo"

@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -50,6 +51,7 @@ class WebArActivity : AppCompatActivity() {
     private var pendingPermission: PermissionRequest? = null
     private var camera: NativeCamera? = null
     private var pose: NativePose? = null
+    private var direct: DirectVideo? = null
     private var port: WebMessagePortCompat? = null
     private var loadedLens = ""
     private val binary by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER) }
@@ -103,6 +105,10 @@ class WebArActivity : AppCompatActivity() {
         }
 
         val root = FrameLayout(this)
+        // vídeo desenhado pelo app fica atrás da página (transparente só no modo direto)
+        val video = DirectVideo(this).also { direct = it }
+        root.addView(video.view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        web.setBackgroundColor(Color.TRANSPARENT)
         root.addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val cams = Button(this).apply {
             text = "Câmeras"; isAllCaps = false; alpha = 0.75f
@@ -119,12 +125,13 @@ class WebArActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
         // sem o OpenCV a câmera segue normal e a página usa o próprio rastreio
         pose = if (OpenCVLoader.initLocal()) NativePose() else null
-        camera = NativeCamera(this, { canSendFrame() }, pose) { jpeg -> sendFrame(jpeg) }
+        camera = NativeCamera(this, { canSendFrame() }, pose, direct, { port != null && !sending }) { jpeg -> sendFrame(jpeg) }
         loadPage()
     }
 
     private fun loadPage() {
         loadedLens = Lens.get(this)
+        direct?.set(false)                       // a página nova liga de novo se souber usar
         // ?app=… : página sempre nova (os scripts já têm ?v= próprio; modelos ficam no Cache Storage)
         web.loadUrl(URL + "?app=" + System.currentTimeMillis())
     }
@@ -171,7 +178,14 @@ class WebArActivity : AppCompatActivity() {
         pageAcks = false; waiting = false
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_PORT_SET_MESSAGE_CALLBACK)) {
             ch[0].setWebMessageCallback(object : WebMessagePortCompat.WebMessageCallbackCompat() {
-                override fun onMessage(p: WebMessagePortCompat, message: WebMessageCompat?) { pageAcks = true; waiting = false }
+                override fun onMessage(p: WebMessagePortCompat, message: WebMessageCompat?) {
+                    val m = message?.data ?: "k"
+                    when {
+                        m.startsWith("s") -> m.substring(1).toIntOrNull()?.let { direct?.show(it) }   // 3D do quadro desenhado
+                        m == "f" -> direct?.requestJpeg()
+                        else -> { pageAcks = true; waiting = false }
+                    }
+                }
             })
         }
         WebViewCompat.postWebMessage(web, WebMessageCompat("ygo-cam", arrayOf(ch[1])), Uri.parse("*"))
@@ -229,6 +243,14 @@ class WebArActivity : AppCompatActivity() {
         @JavascriptInterface
         fun startCamera(): String = try { camWanted = true; camera?.start(Lens.get(this@WebArActivity)); "" } catch (e: Exception) { e.toString() }
 
+        /** A página pode deixar o app desenhar o vídeo atrás dela (v0.8). */
+        @JavascriptInterface
+        fun hasDirectVideo(): Boolean = pose != null && binary &&
+            WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_PORT_SET_MESSAGE_CALLBACK)
+
+        @JavascriptInterface
+        fun videoDirect(on: Boolean) { runOnUiThread { direct?.set(on) } }
+
         /** A página pode usar o rastreio nativo (pose junto de cada quadro). */
         @JavascriptInterface
         fun hasNativeTrack(): Boolean = pose != null && binary
@@ -246,7 +268,8 @@ class WebArActivity : AppCompatActivity() {
         fun cameraFov(): Double = camera?.fovDeg ?: 68.0
 
         @JavascriptInterface
-        fun cameraStatus(): String = (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (camera?.let { c -> " · JPEG ${"%.0f".format(c.jpegMs)} ms" + (if (c.ageMs >= 0) ", idade do quadro ${"%.0f".format(c.ageMs)} ms" else "") } ?: "") + (if (binary) "" else " (base64)") + (pose?.let { " · rastreio nativo %.0f ms, %d perdas".format(it.trackMs, it.lost) } ?: " · sem rastreio nativo")
+        fun cameraStatus(): String = (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (camera?.let { c -> " · JPEG ${"%.0f".format(c.jpegMs)} ms" + (if (c.ageMs >= 0) ", idade do quadro ${"%.0f".format(c.ageMs)} ms" else "") } ?: "") + (if (binary) "" else " (base64)") + (pose?.let { " · rastreio nativo %.0f ms, %d perdas".format(it.trackMs, it.lost) } ?: " · sem rastreio nativo") +
+            (direct?.takeIf { it.on }?.let { " · vídeo no app %.1f/s, converter %.0f ms, atrasados %d".format(it.shownPerSec, camera?.drawMs ?: 0.0, it.lateShows) } ?: "")
     }
 
     companion object { const val URL = "https://matheus987hsjkaj.github.io/yu-gi-oh-ar/web-ar-teste/" }

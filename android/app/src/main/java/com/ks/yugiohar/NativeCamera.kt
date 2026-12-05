@@ -15,8 +15,13 @@ import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.os.HandlerThread
+import android.os.Process
 import android.util.Log
 import android.util.Size
+import org.opencv.android.Utils
+import org.opencv.core.CvType
+import org.opencv.core.Mat
+import org.opencv.imgproc.Imgproc
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
 import kotlin.math.atan
@@ -29,7 +34,8 @@ import kotlin.math.tan
  * a página desenha num canvas e usa como se fosse a câmera.
  * Ordem de tentativa: o id escolhido e, se falhar, o "0".
  */
-class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean = { true }, private val pose: NativePose? = null, private val onJpeg: (ByteArray) -> Unit) {
+class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean = { true }, private val pose: NativePose? = null,
+                   private val direct: DirectVideo? = null, private val canPost: () -> Boolean = { false }, private val onJpeg: (ByteArray) -> Unit) {
     private val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -48,6 +54,11 @@ class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean 
     private var rateT = 0L
     private var rateN = 0
 
+    /** Tempo médio (ms) para converter o quadro para a tela do app (modo vídeo direto). */
+    @Volatile var drawMs = 0.0; private set
+    private var yuv: Mat? = null
+    private var rgba = Mat()
+
     /** Campo de visão horizontal (graus) de um id, com o zoom aplicado. */
     fun fovOf(id: String, zoom: Float = 1f): Double {
         val ch = cm.getCameraCharacteristics(id)
@@ -59,7 +70,7 @@ class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean 
 
     fun start(preferred: String) {
         stop()
-        thread = HandlerThread("camera").also { it.start() }
+        thread = HandlerThread("camera", Process.THREAD_PRIORITY_DISPLAY).also { it.start() }   // o rastreio não pode ficar atrás da visão em JS
         handler = Handler(thread!!.looper)
         val ids = listOf(preferred, "0").distinct()
         handler!!.post { tryOpen(ids, 0) }
@@ -97,6 +108,7 @@ class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean 
                     // rastreio nativo: todo quadro da câmera, mesmo os que não vão para a página (uma falha nele não para a câmera)
                     var posed = false
                     if (pose != null) try { pose.onFrame(img); posed = true } catch (e: Exception) { Log.e("YGOCam", "rastreio", e) }
+                    if (direct != null && direct.on && posed) { try { directFrame(direct, img) } catch (e: Exception) { Log.e("YGOCam", "vídeo direto", e) }; return@setOnImageAvailableListener }
                     // v0.6: quem dita o ritmo é a página (canSend). Antes: "no máximo 1 a cada 50 ms" numa câmera de 33 ms = só 15/s.
                     if (canSend()) {
                         val now = System.nanoTime()
@@ -148,12 +160,41 @@ class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean 
         } catch (e: Exception) { status = "id $id configurar: ${e.javaClass.simpleName} ${e.message}" }
     }
 
+    /** Vídeo direto: o quadro vai para um bitmap do app e a página recebe a pose; o JPEG só vai junto quando ela pede. */
+    private fun directFrame(video: DirectVideo, img: android.media.Image) {
+        video.view.post { video.expire() }
+        if (!video.canSend() || !canPost()) return
+        val w = img.width; val h = img.height
+        val (slot, bmp) = video.acquire(w, h) ?: return
+        val t0 = System.nanoTime()
+        fillNv21(img)
+        val src = yuv?.takeIf { it.rows() == h * 3 / 2 && it.cols() == w } ?: Mat(h * 3 / 2, w, CvType.CV_8UC1).also { yuv?.release(); yuv = it }
+        src.put(0, 0, nv21)
+        Imgproc.cvtColor(src, rgba, Imgproc.COLOR_YUV2RGBA_NV21)
+        Utils.matToBitmap(rgba, bmp)
+        val ms = (System.nanoTime() - t0) / 1e6; drawMs = if (drawMs == 0.0) ms else 0.9 * drawMs + 0.1 * ms
+        val block = pose!!.block()
+        val payload = if (video.takeJpegRequest()) {
+            val t1 = System.nanoTime()
+            val j = encodeJpeg(w, h) + block
+            val e = (System.nanoTime() - t1) / 1e6; jpegMs = if (jpegMs == 0.0) e else 0.9 * jpegMs + 0.1 * e
+            j
+        } else block
+        var age = -1.0
+        if (realtimeClock) { age = (SystemClock.elapsedRealtimeNanos() - img.timestamp) / 1e6; ageMs = if (ageMs < 0) age else 0.9 * ageMs + 0.1 * age }
+        video.push(pose.lastId, slot)
+        onJpeg(withAge(payload, age.toFloat()))
+        frames++
+    }
+
     private var nv21 = ByteArray(0)
     private var uRow = ByteArray(0)
     private var vRow = ByteArray(0)
     private val jpegOut = ByteArrayOutputStream(1 shl 19)
 
-    private fun toJpeg(img: android.media.Image): ByteArray {
+    private fun toJpeg(img: android.media.Image): ByteArray { fillNv21(img); return encodeJpeg(img.width, img.height) }
+
+    private fun fillNv21(img: android.media.Image) {
         val w = img.width; val h = img.height
         if (nv21.size != w * h * 3 / 2) nv21 = ByteArray(w * h * 3 / 2)
         val y = img.planes[0]; val u = img.planes[1]; val v = img.planes[2]
@@ -170,6 +211,9 @@ class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean 
             var p = 0
             for (col in 0 until w / 2) { nv21[o++] = vRow[p]; nv21[o++] = uRow[p]; p += cPix }
         }
+    }
+
+    private fun encodeJpeg(w: Int, h: Int): ByteArray {
         jpegOut.reset()
         YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 85, jpegOut)
         return jpegOut.toByteArray()
