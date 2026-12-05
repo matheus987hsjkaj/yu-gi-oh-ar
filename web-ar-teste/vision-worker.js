@@ -178,6 +178,31 @@ function buildBlocks() {
   }
   blur.delete(); blkRef = { W, H, B, S, blocks, fullW: refGray.cols, fullH: refGray.rows };
 }
+/** Encaixe da pose no cadastro: correlação mediana dos blocos, sem procurar deslocamento. Sensível a poucos px (o znOf não é). */
+function blockScore(gray, Htrack) {
+  if (!refGray || reg.virtual) return null;
+  if (!blkRef || blkRef.fullW !== refGray.cols || blkRef.fullH !== refGray.rows) buildBlocks();
+  if (!blkRef || blkRef.blocks.length < 8 || gray.cols !== blkRef.fullW || gray.rows !== blkRef.fullH) return null;
+  const { W, H, B, blocks } = blkRef, half = new cv.Mat(), blur = new cv.Mat(), wf = new cv.Mat(), res = new cv.Mat(), z = [];
+  const Hi = cv.matFromArray(3, 3, cv.CV_64F, inv3(mul3(BLK_S, mul3(Htrack, BLK_SI))));
+  try {
+    cv.resize(gray, half, new cv.Size(W, H), 0, 0, cv.INTER_AREA); cv.GaussianBlur(half, blur, new cv.Size(0, 0), 1.0, 1.0);
+    cv.warpPerspective(blur, wf, Hi, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0));
+    for (const b of blocks) {
+      const w = wf.roi(new cv.Rect(b.x - B / 2, b.y - B / 2, B, B)), m = new cv.Mat(), sd = new cv.Mat(); cv.meanStdDev(w, m, sd);
+      if (sd.data64F[0] >= 3) { cv.matchTemplate(w, b.t, res, cv.TM_CCOEFF_NORMED); const v = res.data32F[0]; if (Number.isFinite(v)) z.push(v); }
+      w.delete(); m.delete(); sd.delete();
+    }
+  } catch (e) { console.error(e); return null; } finally { half.delete(); blur.delete(); wf.delete(); res.delete(); Hi.delete(); }
+  if (z.length < 8) return null;
+  z.sort((x, y) => x - y); return z[z.length >> 1];
+}
+function fitsBetter(gray, Hnew, Hold, margin) {
+  const a = blockScore(gray, Hnew), b = blockScore(gray, Hold);
+  if (a == null || b == null) return true;                          // sem medida: como antes
+  if (a >= b + margin) return true;
+  T.vetoN = (T.vetoN || 0) + 1; return false;
+}
 function blockRefine(gray, Htrack) {
   if (!refGray || reg.virtual) return null;
   if (!blkRef || blkRef.fullW !== refGray.cols || blkRef.fullH !== refGray.rows) buildBlocks();
@@ -292,7 +317,7 @@ function proposeTracking(m, gray, Hgyro) {
   // sem fluxo: tenta direto contra o quadro do cadastro (a partir da última pose, movida pelo giroscópio se houver)
   if ((!r || frameN % REF_EVERY === 0) && (r || lastHtrack)) {
     const a = refAlign(gray, r ? r.H : Hgyro ? mul3(Hgyro, lastHtrack) : lastHtrack);
-    if (a) { r = { H: r ? stepToward(r.H, a.H) : a.H, inliers: a.inliers, flow: true, pending: null }; T.ref = (T.ref || 0) + 1; }
+    if (a && (!r || r.floor || suspectN > 0 || fitsBetter(gray, a.H, r.H, -0.005))) { r = { H: r ? stepToward(r.H, a.H) : a.H, inliers: a.inliers, flow: true, pending: null }; T.ref = (T.ref || 0) + 1; }
   }
   if (r && !reg.virtual && frameN >= blkNext) {
     const t1 = performance.now(), b = blockRefine(gray, r.H);
@@ -322,7 +347,9 @@ function proposeTracking(m, gray, Hgyro) {
   let reloc = false;
   if (!r || r.floor || suspectN > 0 || frameN % ORB_EVERY === 0) {      // perdido (ou só pelo chão): ORB em TODO quadro (antes 1 a cada 4 + 5 confirmações = 4 s com a grade no lugar errado)
     const o = trackFrame(tracker, m, failN > 0 ? 1 : 0);
-    if (o && !(suspectN > 0 && r && !r.floor) && (!r || (r.floor && o.inliers >= RELOC_INLIERS) || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) { reloc = !r || r.floor; r = reloc ? o : { ...o, H: stepToward(r.H, o.H) }; }   // posição absoluta corrige a deriva (aos poucos)
+    // v1.43: com o fluxo bom, o ORB só troca a pose se encaixar MELHOR no cadastro. Antes bastava ter 60 pontos: em 15h33 (109,6 s)
+    // ele trocou uma pose com 0,2 px de erro por uma com 3,5 px, e o campo ficou deslocado 2 s.
+    if (o && !(suspectN > 0 && r && !r.floor) && (!r || (r.floor && o.inliers >= RELOC_INLIERS) || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX && fitsBetter(gray, o.H, r.H, 0.01)))) { reloc = !r || r.floor; r = reloc ? o : { ...o, H: stepToward(r.H, o.H) }; }   // posição absoluta corrige a deriva (aos poucos)
     else if (o && suspectN > 0 && r && !r.floor && o.inliers >= SUSPECT_INLIERS && poseOk(o.H)) {
       // Pose do fluxo DEPOIS de um trecho só-pelo-chão/quadro-a-quadro: o ponto de partida era duvidoso e o fluxo segue qualquer
       // erro (23h14: 155 px por 4 s). Escolhe pela correlação com o cadastro: ORB melhor = SALTA (a pose antiga não vale);
@@ -385,6 +412,7 @@ function onFrame(msg) {
     patches[k] = zonePatch(m, z.quad); gains.push(bandGain(patches[k], empty[k]));
   }
   const tG = gains.length >= 6 ? tableGain(gains) : null;                      // poucas casas visíveis: ganho da própria casa, como antes
+  if (tG) lastTG = tG;
   for (const k of Object.keys(patches)) { const o = readZone(patches[k], empty[k], tG); obs[k] = o.occupied ? o.position : null; }
   // Comparado com a última leitura ACEITA (não com o estado do app): borrão muda muitas casas de um quadro para o outro; estado
   // velho do app não. Antes, com > 6 casas do estado erradas, todo quadro era rejeitado e o estado nunca se corrigia
@@ -415,8 +443,11 @@ function onFrame(msg) {
 // ---------------------------------------------------------------- cartas
 const refTop = {}, refFrame = {};
 const EXTRA_SIZE_TOL = 1.35;
+const EXTRA_MAX_OFF = 0.22; // deslocamento máximo (em casas) de uma mancha "em pé" na Zona Extra
+const EXTRA_MAX_S = 76;   // lado menor máximo de uma leitura pela diferença na Zona Extra (medido: carta deitada até 68 mm)
 const PILE_BUDGET_MS = 300;   // busca da carta de cima de uma pilha: tempo máximo extra por identificação (roda no worker "id": não para o rastreio)   // medido: carta deitada na Zona Extra = 68×76 mm pela diferença (20h46); ver findCardAt
 let thumbs = [];
+let lastTG = null;                   // ganho de luz da mesa da última leitura (ver wingScore)
 const THUMB_OK = 0.55, THUMB_VOTE = 0.52, ID_VOTE_MIN_W = 8;   // 8 = ID_VOTE_MIN do app.js
 const UP_WING_MAX = 0.5;
 const UP_L_MIN = 76, UP_L_MAX = 90, UP_RATIO = 1.25;   // borda de carta em pé que veta o wing (12h59: 59–65 × 84–86 mm)
@@ -431,7 +462,7 @@ function findCardAt(k, fast, forPos) {
   let b = null, d = null, w = null, edge = null;   // edge: borda como achada, antes do filtro do verso impresso
   if (fast && refTop[k]) try {
     d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]);
-    if (/^MONSTER_/.test(k)) w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]);
+    if (/^MONSTER_/.test(k)) w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k], lastTG);
   } catch (e) { console.error(e); }
   // v1.41: o wing diz deitada e a diferença não confirma -> a borda desempata (12h59: M3 em pé dava wing 0,6–0,8 e o monstro ia para
   // DEF). Borda de carta inteira em pé = em pé; se ela coincide com o verso impresso do tapete, só vale junto com a diferença em pé
@@ -454,18 +485,26 @@ function findCardAt(k, fast, forPos) {
   // v1.41 (só conferência ATK/DEF): carta em pé exatamente sobre o verso impresso era descartada com ele e, sem diferença, não havia
   // leitura nenhuma: o monstro ficava em defesa (12h59: M1, 129–135 s). Pontas escuras dos dois lados (wing baixo) = não está deitada.
   if (!f && forPos && lastObsOK[k] && w && w.m < UP_WING_MAX && edge && !edge.def && edge.l >= UP_L_MIN && edge.l <= UP_L_MAX && edge.l / edge.s >= UP_RATIO) f = edge;
+  // v1.43: Zona Extra, carta em pé em cima da moldura impressa: descartada como "verso" e sem diferença = nenhuma leitura, e o
+  // monstro ficava em defesa (15h32: E1 sem voltar a ATK). Casa lida ocupada e pontas escuras só de um lado ou nenhum = vale a borda.
+  if (!f && forPos && /^EXTRA_MZ_/.test(k) && lastObsOK[k] && edge && !edge.def && edge.l >= UP_L_MIN && edge.l <= 92 && edge.l / edge.s >= UP_RATIO && Math.abs(edge.gk - z.k) <= 0.2 && Math.abs(edge.gr - z.rr) <= 0.2) {
+    let x = null; try { x = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k], lastTG); } catch (e) { console.error(e); }
+    if (x && x.m < UP_WING_MAX) f = edge;
+  }
   // Zona Extra: a moldura impressa é um retângulo azul vertical do tamanho de uma carta, com mais contraste que a carta. Com a
   // carta DEITADA por cima, a borda achava a moldura (ATK) — e lá a vista de cima sai ~1,1–1,3× maior que nas fileiras
   // medidas (carta deitada 75×96 mm no diagnóstico 20h46), então a carta real não passava no filtro de tamanho. A diferença com
   // a casa vazia não vê a moldura (ela não mudou): com tolerância de tamanho, decide a posição quando discorda da borda.
   if (/^EXTRA_MZ_/.test(k) && refTop[k]) {
     let x = null; try { x = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], EXTRA_SIZE_TOL); } catch (e) { console.error(e); }
-    if (x && (!f || f.def !== x.def)) f = x;
+    if (x && (!f || f.def !== x.def) && x.s <= EXTRA_MAX_S) f = x;   // v1.43: mancha 87 × 106 mm (mão) não é carta deitada (15h32, 81,3 s)
   }
   if (f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) f = null;
   // Deitada que a borda/diferença não acha ou lê errado (11h03: M4 sem carta em quase todos os quadros): ver wingScore.
-  if (/^MONSTER_/.test(k) && refTop[k] && (!f || !f.def || f.ambiguous)) {
-    if (!w) try { w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
+  // v1.43: "ambígua" só era calculada DEPOIS daqui, então a mancha deitada quase quadrada (58 × 75 mm) não passava pelo wing e
+  // ficava ambígua por segundos (15h32: M4 virada em 68,9 s só trocou em 72,4 s).
+  if (/^MONSTER_/.test(k) && refTop[k] && (!f || !f.def || f.l / f.s < 1.32)) {
+    if (!w) try { w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k], lastTG); } catch (e) { console.error(e); }
     if (w && w.m >= DEF_WING_MIN) f = { gk: z.k + w.sh / PITCH_MM[0], gr: z.rr, th: 0, s: 59, l: 86, def: true };
   }
   // Carta "da casa" = centro mais perto desta casa que da vizinha. Com a grade um pouco deslocada, a busca de uma casa
@@ -475,8 +514,11 @@ function findCardAt(k, fast, forPos) {
   // Pilha (Xyz: carta de cima + materiais de lado) ou mancha da diferença: quase quadrada (> 1,32 de lado longo/curto não é carta sozinha
   // 86/59 = 1,46), então a direção do lado longo — e o ATK/DEF dela — não vale. O topo da pilha é lido na identificação.
   if (f) f.ambiguous = f.l / f.s < 1.32;
+  // v1.43: na Zona Extra, "em pé" pela diferença com mancha comprida demais ou fora do centro não decide (11h03: carta DEITADA lida
+  // como em pé por manchas 53 × 101 e 54 × 83 deslocadas 0,29 casa, e o monstro voltava a ATK 3 s antes da carta).
+  if (f && f.byDiff && !f.def && /^EXTRA_MZ_/.test(k) && (f.l > 92 || Math.abs(f.gk - z.k) > EXTRA_MAX_OFF || Math.abs(f.gr - z.rr) > EXTRA_MAX_OFF)) f.ambiguous = true;
   if (f && f.ambiguous && f.def && f.s >= 55 && /^EXTRA_MZ_/.test(k) && refTop[k]) try {
-    const x = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]);
+    const x = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k], lastTG);
     if (x && x.m >= DEF_EXTRA_WING) f.ambiguous = false;
   } catch (e) { console.error(e); }
   return f;

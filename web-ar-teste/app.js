@@ -366,7 +366,7 @@ const frameT = () => shownT || performance.now() - LAT_MS;
 const FAST_W = PROC_W / 2, FAST_ON = !/[?&]rapido=0/.test(location.search);
 let fastReady = false, fastBusy = 0, fusedAt = 0;
 const fastSt = { n: 0, ok: 0, skipped: 0, lat: [], ms: [] };
-const fast = FAST_ON ? new Worker("fast-track.js?v=1.42") : null;
+const fast = FAST_ON ? new Worker("fast-track.js?v=1.43") : null;
 if (fast) {
   fast.onmessage = (e) => {
     const m = e.data;
@@ -394,7 +394,7 @@ const fastInfo = () => ({ on: FAST_ON, ready: fastReady, quadros: fastSt.n, comP
   latP50: Math.round(pctl(fastSt.lat, 0.5)), latP90: Math.round(pctl(fastSt.lat, 0.9)), msP50: Math.round(pctl(fastSt.ms, 0.5)), msP90: Math.round(pctl(fastSt.ms, 0.9)) });
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.42");
+const vision = new Worker("vision-worker.js?v=1.43");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -417,7 +417,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.42&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.43&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -533,7 +533,10 @@ function onVision(m) {
   const massEmpty = zr.massEmpty;
   for (const [k, t] of Object.entries(track)) {
     if (!t.state || !t.card || !summonZone(k) || PENDULUM.has(k) || m.obs[k] == null || idState[k] && idState[k].busy) continue;
-    if (ZoneLogic.reidStep(t, performance.now(), true, STILL_MAX)) { idState[k] = { tries: 0, reid: true, busy: true }; identifyZone(k); }
+    // v1.43: uma identificação por vez para as reconferências. Mão ou celular mexendo disparava todas as casas juntas e a carta
+    // NOVA esperava na fila (15h33: até 3,1 s por resposta). Enquanto houver outra em andamento, a reconferência espera.
+    const free = !Object.values(idState).some((s) => s && s.busy);
+    if (ZoneLogic.reidStep(t, performance.now(), free, STILL_MAX)) { idState[k] = { tries: 0, reid: true, busy: true }; identifyZone(k); }
   }
   // Casa ocupada que desistiu da identificação (4 falhas): a carta continua lá e a vista pode ter melhorado (mão saiu, ângulo, foco).
   // Antes nunca mais tentava: o Shark Drake em M2 ficou ~20 s sem monstro com a carta na mesa (22h01).
@@ -655,7 +658,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.42")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.43")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }

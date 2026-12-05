@@ -930,13 +930,17 @@ function findCardByDiff(rgba, Hg, gk, gr, ref, tol = 1) {
 /** Carta DEITADA numa casa: as pontas dela (86 mm) saem pelos DOIS lados da moldura (55 mm), onde o cadastro tem só o vão escuro.
  * m = menor das 2 frações de pixels mudados nas faixas |x| 31–39 mm (melhor deslocamento ±8 mm). Medido (800 px): deitadas
  * 0,66–0,96 (11h03, M2/M4); cartas em pé ≤ 0,52 (10h54_1, M1–M4). Mão na casa também sobe: quem usa exige leituras repetidas. */
-function wingScore(rgba, Hg, gk, gr, ref) {
+const WING_BAND = 0.1;
+function wingScore(rgba, Hg, gk, gr, ref, tableG, band = WING_BAND) {
   const ppm = 2, R = rectify(rgba, Hg, gk, gr, 1.1, 0.8, ppm), a = new cv.Mat(), b = new cv.Mat();
   cv.cvtColor(R.img, a, cv.COLOR_RGBA2GRAY); cv.cvtColor(ref, b, cv.COLOR_RGBA2GRAY); R.img.delete();
   cv.GaussianBlur(a, a, new cv.Size(7, 7), 2); cv.GaussianBlur(b, b, new cv.Size(7, 7), 2);
   const A = a.data, B = b.data, W = a.cols, H = a.rows;
   let sa = 0, sb = 0; for (let i = 0; i < A.length; i++) { sa += A[i]; sb += B[i]; }
-  const g = sb / Math.max(sa, 1);
+  // v1.43: o ganho de luz tirado da própria região inclui a carta: carta de arte escura (C101) clareava o fundo na conta e as
+  // faixas de fora dela "mudavam" nos dois lados = deitada falsa com a carta em pé (15h33). Fica perto do ganho da MESA.
+  let g = sb / Math.max(sa, 1);
+  if (tableG) { const t = (tableG[0] + tableG[1] + tableG[2]) / 3; g = Math.max(t * (1 - band), Math.min(t * (1 + band), g)); }
   const frac = (x0, x1) => { let n = 0, c = 0; for (let y = -22; y <= 22; y += 1) for (let x = x0; x <= x1; x += 1) {
     const u = Math.round(W / 2 + x * ppm), v = Math.round(H / 2 + y * ppm); if (u < 0 || v < 0 || u >= W || v >= H) continue; const i = v * W + u; n++; if (Math.abs(A[i] * g - B[i]) > 25) c++; } return n ? c / n : 0; };
   let best = null;
