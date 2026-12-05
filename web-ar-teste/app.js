@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.21");
+const vision = new Worker("vision-worker.js?v=1.22");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -464,6 +464,10 @@ function onVision(m) {
   const zr = ZoneLogic.step(track, m, performance.now(), summonZone, zoneSt);
   if (zr.skipped) return;
   const massEmpty = zr.massEmpty;
+  for (const [k, t] of Object.entries(track)) {
+    if (!t.state || !t.card || !summonZone(k) || PENDULUM.has(k) || m.obs[k] == null || idState[k] && idState[k].busy) continue;
+    if (ZoneLogic.reidStep(t, performance.now(), true, STILL_MAX)) { idState[k] = { tries: 0, reid: true, busy: true }; identifyZone(k); }
+  }
   for (const c of zr.changes) { if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "zona", k: c.k, de: c.old, para: c.now }); onZoneChange(c.k, c.old, c.now); }
   // Remoção rápida: a leitura da casa diz "vazia" para uma casa com monstro -> confere já se há carta (diferença com a casa
   // vazia), sem esperar o rodízio de checkPositions (5 monstros = 1,25 s por casa). Mão se mexendo na casa: espera.
@@ -565,7 +569,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.21")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.22")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -581,8 +585,18 @@ function onIdentified(m) {
   const k = m.k, st = track[k] && track[k].state;
   if (!st) return;                                             // a carta saiu enquanto identificava
   if (m.error) console.warn("identificação:", m.error);
+  track[k].fx = m.byCard && m.found ? [m.found.gk, m.found.gr] : null;
   if (m.byCard && m.found) AR3D.setAnchor(k, [m.found.gk, m.found.gr]);   // o monstro fica em cima da carta
   const id = idState[k] || (idState[k] = { tries: 0 }), r = m;
+  if (m.ok && m.best) {
+    const dup = ZoneLogic.duplicateOf(track, k, m.best, m.found, m.byCard, (j) => { const z = reg.zones[j]; return [z.k, z.rr]; });
+    if (dup) { if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "duplicata", k, de: dup, carta: m.best.name }); m.ok = false; m.byCard = false; }
+  }
+  if (id.reid) {                                               // casa já ocupada: a carta pode ter sido trocada/empilhada (Xyz)
+    const same = m.ok && track[k].card && track[k].card.passcode === m.best.passcode;
+    if (m.ok && !same) { id.reid = false; id.busy = false; }      // outra carta reconhecida: segue o fluxo normal e troca o monstro
+    else { if (same || ++id.tries >= 3) { id.busy = false; id.reid = false; id.tries = 0; } else id.timer = setTimeout(() => identifyZone(k), 150); return; }   // igual ou não reconheceu: mantém o monstro que já está
+  }
   const pos = PENDULUM.has(k) ? "ATK" : m.found ? (m.found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada
   track[k].pos = pos; track[k].posPend = null; track[k].posN = 0;
   if (m.ok && PENDULUM.has(k) && !isPendulumCard(r.best.passcode)) {

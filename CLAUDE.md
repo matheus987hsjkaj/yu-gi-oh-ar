@@ -137,3 +137,8 @@
 - Causa Zona Extra sem DEF: moldura azul impressa tem o tamanho de carta; borda achava a moldura (ATK) e a carta deitada (68×76 mm pela diferença) falhava o filtro de tamanho. `findCardAt` usa `findCardByDiff(..., EXTRA_SIZE_TOL=1.35)` nas EXTRA_MZ quando discorda da borda. Worker no 20h46: ATK em todos → DEF em 54/57; 20h47/20h48 (carta em ATK): 0 DEF falsos.
 - NÃO tratado: travamentos de pose (intervalos até 3 s no Chrome, 1,1–1,3 s no APK; tela 60 fps, tarefas longas ≤ 194 ms). Sem causa medida.
 - Aviso: 20h45/20h46 e 20h23/24 eram Chrome em Android 10 ("K"), não o APK.
+
+## v1.22 (diagnósticos 21h14/21h15, APK 0.4 com v1.21)
+- Medido: pose estável (intervalo máx 548 ms, 0 acima de 1 s), tela 60 fps, APK decodifica 17–20 ms, 23–32 quadros pulados em ~1200. Sem travamento nesses 2 testes.
+- Tamanho: sem fator, todos os .glb medem ~8,6 cm no chão; `nash_knight` tinha fator 1.8 (de um modelo antigo) = 15 cm → 1.0. `silent_honor_ark` é baixo (3,5 cm) → 1.25 (palpite de ajuste visual, confirmar).
+- Xyz/duplicata: o JSON NÃO tem a invocação do bug (diagnóstico começa depois; só a linha do tempo do ar3d, sem ids). Do código: casa ocupada nunca era reidentificada (empilhar/trocar carta mantinha o monstro antigo) e a mesma carta lida em casas vizinhas (recorte da casa pega arte da vizinha) invocava 2 monstros (cristal_shark em M3 e M2). Correção: `ZoneLogic.reidStep` (mão sobre a casa e parou → identifica de novo, troca só se for outra carta reconhecida) e `ZoneLogic.duplicateOf` (rejeita a mesma carta já viva em casa a ≤ 1,9 casas, exceto duas cópias em lugares distintos). Hipótese não confirmada em jogo.

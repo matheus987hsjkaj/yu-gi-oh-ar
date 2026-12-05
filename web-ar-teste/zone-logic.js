@@ -28,6 +28,29 @@ var ZoneLogic = (function () {
     }
     return { skipped: false, massEmpty, changes };
   }
-  return { P, step, poseTrusted };
+  /** Mesma carta física lida em duas casas (pilha de Xyz / cartas sobrepostas: o recorte de uma casa pega a arte da vizinha).
+   *  live: {k: {card:{passcode}, fx:[gk,gr]|null}}; zpos(k) -> [coluna, fileira] da casa. Devolve a casa que já tem essa carta, ou null.
+   *  Com a carta achada NA casa (byCard) só é duplicata se for o MESMO lugar (< 0,6 casa): duas cópias lado a lado continuam valendo. */
+  function duplicateOf(live, k, best, found, byCard, zpos) {
+    const [ck, cr] = zpos(k);
+    for (const [j, t] of Object.entries(live)) {
+      if (j === k || !t || !t.card || t.card.passcode !== best.passcode) continue;
+      const [jk, jr] = zpos(j);
+      if (Math.hypot(ck - jk, cr - jr) > 1.9) continue;
+      if (!byCard || !found) return j;
+      if (t.fx && Math.hypot(found.gk - t.fx[0], found.gr - t.fx[1]) < 0.6) return j;
+    }
+    return null;
+  }
+  /** Carta trocada/empilhada sobre uma casa que continua ocupada: mão/cartas mexendo (mot alto) e depois parado de novo = identifica outra vez. */
+  function reidStep(t, now, still, STILL_MAX) {
+    if (t.mot >= 3 * STILL_MAX) { t.handSeen = now; return false; }
+    if (t.handSeen && t.mot < STILL_MAX) {
+      const dt = now - t.handSeen; if (dt > 5000) { t.handSeen = 0; return false; }
+      if (dt >= 400 && still) { t.handSeen = 0; return true; }
+    }
+    return false;
+  }
+  return { P, step, poseTrusted, duplicateOf, reidStep };
 })();
 if (typeof module !== "undefined") module.exports = ZoneLogic;
