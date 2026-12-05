@@ -27,6 +27,7 @@
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
 ## Estado (2026-12-05)
+- v1.48: causa da imagem lenta no app (Poco, diagnósticos 19h57/20h01: 87–243 ms por quadro) = app esperava a página terminar o quadro. Agora a resposta vai no começo e há 1 quadro de reserva (`native-cam.js`); simulação 9,8 → 15,2 e 3,3 → 6,1 quadros/s, 0 quadros com pose trocada. Identificação sem sinal (< 4 pontos) repete a cada 700 ms. NÃO testado no Poco. Erro a não repetir: etapas app/página em série.
 - v1.47 + app 0.7 (só headless/PC; NÃO testado no Poco): rastreio nativo (pose por quadro no app, `NativePose.kt`; página `?nativo=0` desliga); 25 modelos (pasta "animados cd"); corte no plano da mesa (invocação sobe da carta); corrigidos Tamanho +/− (erro com monstro vivo) e resposta da visão após apagar o cadastro. Sem arte no índice: 37279508, 79625003, 62070231, 87640391 (usar "Carta não reconhecida"). `dark_knight_lancer.glb` mantido na versão leve (igual à da pasta, texturas 1024).
 
 ## Estado anterior (2026-12-04)

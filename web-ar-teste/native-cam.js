@@ -4,6 +4,7 @@
  * Fora do app: NativeCam.has() = false e nada aqui roda. */
 "use strict";
 const NativeCam = (() => {
+  let waiting1 = null;                               // 1 quadro de reserva: chegou enquanto o anterior ainda era desenhado
   let pose = null, hook = null, port = null, canvas = null, ctx = null, busy = false, frames = 0, dropped = 0, track = null, decMs = 0, tLast = 0, gapMs = 0, capT = 0, ageMs = -1;
   const waiters = [];
   const has = () => { try { return !!(window.YgoApp && YgoApp.hasNativeCamera && YgoApp.hasNativeCamera()); } catch (e) { return false; } };
@@ -47,12 +48,20 @@ const NativeCam = (() => {
   }
   async function onFrame(ev) {
     const tn = performance.now();
-    if (busy || !ctx || tn < nextOk - 5) { dropped++; if (!busy) ack(); return; }   // ainda desenhando o anterior ou acima do teto: pula (sem fila, sem atraso acumulado)
+    if (!ctx) { dropped++; ack(); return; }
+    // ocupada: guarda só o mais novo, sem responder (o app não manda outro até este começar a ser desenhado)
+    if (busy) { if (waiting1) dropped++; waiting1 = { data: ev.data, tn }; return; }
+    if (tn < nextOk - 5) { dropped++; ack(); return; }         // acima do teto
     nextOk = tn - nextOk > PERIOD ? tn + PERIOD : nextOk + PERIOD;
-    busy = true;
+    draw(ev.data, tn);
+  }
+  /** Responde "k" ao COMEÇAR o quadro: o app já mede e comprime o próximo enquanto a página desenha este. Até a v1.47 a resposta
+   *  vinha no fim e as duas etapas somavam (19h57: rastreio 36 + JPEG 9 + página 53 ms = 106 ms por quadro). */
+  async function draw(data, tn) {
+    busy = true; ack();
     const t0 = performance.now();
     try {
-      const fr = splitFrame(toBytes(ev.data)), ps = splitPose(fr.jpg), cap = fr.age >= 0 && fr.age < 2000 ? tn - fr.age : 0;
+      const fr = splitFrame(toBytes(data)), ps = splitPose(fr.jpg), cap = fr.age >= 0 && fr.age < 2000 ? tn - fr.age : 0;
       const bmp = await createImageBitmap(new Blob([ps.jpg], { type: "image/jpeg" }));
       if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
       ctx.drawImage(bmp, 0, 0); bmp.close(); frames++;
@@ -62,7 +71,9 @@ const NativeCam = (() => {
       pose = ps.pose; if (pose && hook) try { hook(pose); } catch (e) { console.error("rastreio nativo", e); }
       const t1 = performance.now(); decMs = decMs ? 0.9 * decMs + 0.1 * (t1 - t0) : t1 - t0; if (tLast) gapMs = gapMs ? 0.9 * gapMs + 0.1 * (t1 - tLast) : t1 - tLast; tLast = t1;
     } catch (e) { /* quadro ruim: ignora */ }
-    busy = false; ack();
+    busy = false;
+    const w = waiting1; waiting1 = null;
+    if (w) setTimeout(() => { if (busy) { if (waiting1) dropped++; else waiting1 = w; } else draw(w.data, w.tn); }, 0);   // deixa a tela pintar o quadro atual antes
   }
   async function start() {
     canvas = document.createElement("canvas"); canvas.width = 1280; canvas.height = 960; ctx = canvas.getContext("2d");
