@@ -418,27 +418,42 @@ const EXTRA_SIZE_TOL = 1.35;
 const PILE_BUDGET_MS = 300;   // busca da carta de cima de uma pilha: tempo máximo extra por identificação (roda no worker "id": não para o rastreio)   // medido: carta deitada na Zona Extra = 68×76 mm pela diferença (20h46); ver findCardAt
 let thumbs = [];
 const THUMB_OK = 0.55, THUMB_VOTE = 0.52, ID_VOTE_MIN_W = 8;   // 8 = ID_VOTE_MIN do app.js
+const UP_WING_MAX = 0.5;
+const UP_L_MIN = 76, UP_L_MAX = 90, UP_RATIO = 1.25;   // borda de carta em pé que veta o wing (12h59: 59–65 × 84–86 mm)
 const DEF_EXTRA_WING = 0.35;   // Zona Extra: carta deitada sai 57–65 × 63–85 mm pela diferença (parece quadrada), wing 0,37–0,67; em pé wing <= 0,02 (12h00)
 // fast: conferência de ATK/DEF e de carta retirada. A busca por bordas custa ~50 ms (Node, 800 px) contra ~7 ms da diferença
 // e ~10 ms do wing, e rodava a cada 250 ms no worker do rastreio: só entra quando os dois baratos não respondem.
-function findCardAt(k, fast) {
+function findCardAt(k, fast, forPos) {
   if (!lastLo || !lastHg) return null;
   const z = reg.zones[k]; let f = null;
   // Bordas (forma exata da carta) quando não é o verso impresso do tapete (mesmo lugar/direção do cadastro = verso);
   // senão a diferença com a casa vazia do cadastro (acha carta onde a borda falha, mas o contorno sai menos exato).
-  let b = null, d = null, w = null;
+  let b = null, d = null, w = null, edge = null;   // edge: borda como achada, antes do filtro do verso impresso
   if (fast && refTop[k]) try {
     d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]);
     if (/^MONSTER_/.test(k)) w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]);
   } catch (e) { console.error(e); }
+  // v1.41: o wing diz deitada e a diferença não confirma -> a borda desempata (12h59: M3 em pé dava wing 0,6–0,8 e o monstro ia para
+  // DEF). Borda de carta inteira em pé = em pé; se ela coincide com o verso impresso do tapete, só vale junto com a diferença em pé
+  // (sozinha, a moldura impressa aparecia em volta de carta deitada: 12h00_1; e em casa vazia: 11h19).
+  if (w && w.m >= DEF_WING_MIN && !(d && d.def)) try {
+    const up = (x) => !!x && !x.def && x.s >= 54 && x.l >= UP_L_MIN && x.l <= UP_L_MAX && x.l / x.s >= UP_RATIO && Math.abs(x.gk - z.k) <= 0.25 && Math.abs(x.gr - z.rr) <= 0.2;
+    const e = findCardNear(lastLo, lastHg, z.k, z.rr), p = refFrame[k];
+    const printed = !!(e && p && e.def === p.def && Math.hypot((e.gk - p.gk) * PITCH_MM[0], (e.gr - p.gr) * PITCH_MM[1]) < 12);
+    if (up(e) && (!printed || up(d))) return { ...(printed ? d : e), own: true, ambiguous: false };
+    if (up(e) && !d) return { ...e, own: true, ambiguous: true };      // só a moldura/borda em pé, sem diferença: leitura neutra
+  } catch (err) { console.error(err); }
   const cheap = fast && ((d && d.l / d.s >= 1.32) || (w && w.m >= DEF_WING_MIN) || (/^EXTRA_MZ_/.test(k) && d));
   if (!cheap) try {
-    b = findCardNear(lastLo, lastHg, z.k, z.rr);
+    b = edge = findCardNear(lastLo, lastHg, z.k, z.rr);
     const p = refFrame[k];
     if (b && p && b.def === p.def && Math.hypot((b.gk - p.gk) * PITCH_MM[0], (b.gr - p.gr) * PITCH_MM[1]) < 12) b = null;
   } catch (e) { console.error(e); }
   if (!b && !d && refTop[k]) try { d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
   f = b || d;
+  // v1.41 (só conferência ATK/DEF): carta em pé exatamente sobre o verso impresso era descartada com ele e, sem diferença, não havia
+  // leitura nenhuma: o monstro ficava em defesa (12h59: M1, 129–135 s). Pontas escuras dos dois lados (wing baixo) = não está deitada.
+  if (!f && forPos && lastObsOK[k] && w && w.m < UP_WING_MAX && edge && !edge.def && edge.l >= UP_L_MIN && edge.l <= UP_L_MAX && edge.l / edge.s >= UP_RATIO) f = edge;
   // Zona Extra: a moldura impressa é um retângulo azul vertical do tamanho de uma carta, com mais contraste que a carta. Com a
   // carta DEITADA por cima, a borda achava a moldura (ATK) — e lá a vista de cima sai ~1,1–1,3× maior que nas fileiras
   // medidas (carta deitada 75×96 mm no diagnóstico 20h46), então a carta real não passava no filtro de tamanho. A diferença com
@@ -684,7 +699,7 @@ async function pump() {
       else if (msg.type === "identify") { out = identify(msg); out.seq = msg.seq; }
       else if (msg.type === "idPrep") out = { k: msg.k, seq: msg.seq, job: idPrep(msg) };
       else if (msg.type === "scanInit") out = scanInit(msg);
-      else if (msg.type === "findCard") { const f = findCardAt(msg.k, true); out = { k: msg.k, purpose: msg.purpose, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff, ambiguous: !!f.ambiguous } : null }; }
+      else if (msg.type === "findCard") { const f = findCardAt(msg.k, true, msg.purpose === "pos"); out = { k: msg.k, purpose: msg.purpose, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff, ambiguous: !!f.ambiguous } : null }; }
       else if (msg.type === "fixedCam") { fixedCam = msg.on; deformRun = null; out = {}; }
       else out = { error: "pedido desconhecido " + msg.type };
     } catch (e) { out = { k: msg.k, error: e.message, stack: e.stack }; if (msg.bmp && msg.bmp.close) try { msg.bmp.close(); } catch (_) {} }

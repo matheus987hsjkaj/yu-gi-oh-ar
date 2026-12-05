@@ -20,8 +20,9 @@ const NativeCam = (() => {
   }
   // Teto de quadros DECODIFICADOS por segundo (o app manda até 20). Cada quadro custa decodificar + desenhar 1280×960 na thread
   // principal (16–24 ms medidos no Poco = ~40% dela a 20/s); em 23h29_1 o intervalo entre leituras da visão dobrou (133 → 266 ms)
-  // com o worker gastando só ~110 ms. Com 20 no Poco (11h02) houve 30 tarefas longas (2,2 s em 19 s): padrão de volta a 15. Para testar outro valor: ?camfps=NN na URL.
-  const q = /[?&]camfps=(\d+)/.exec(location.search), MAX_FPS = q ? Math.max(5, Math.min(30, +q[1])) : 15, PERIOD = 1000 / MAX_FPS;
+  // com o worker gastando só ~110 ms. v1.41: padrão 20 de novo (12h59 a 15/s: tela 60 fps, nenhuma tarefa longa, imagem a 14,7 fps = "parece 20 fps").
+  // Em 11h02, a 20/s, houve 30 tarefas longas (2,2 s em 19 s): se voltar a travar, ?camfps=15 na URL.
+  const q = /[?&]camfps=(\d+)/.exec(location.search), MAX_FPS = q ? Math.max(5, Math.min(30, +q[1])) : 20, PERIOD = 1000 / MAX_FPS;
   let nextOk = 0;                                    // ritmo por crédito: 20/s de entrada com teto 15 dá 3 de cada 4 (um intervalo mínimo fixo daria 10/s)
   async function onFrame(ev) {
     const tn = performance.now();
