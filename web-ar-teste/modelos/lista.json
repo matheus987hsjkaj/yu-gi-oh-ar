@@ -9,6 +9,14 @@
    "hash": "a2211d057d"
   },
   {
+   "id": "armor_fortress",
+   "arquivo": "armor_fortress.glb",
+   "passcode": 20145685,
+   "carta": "Xyz Armor Fortress",
+   "bytes": 3648140,
+   "hash": "8e55a94c64"
+  },
+  {
    "id": "bahamut_shark",
    "arquivo": "bahamut_shark.glb",
    "passcode": 440556,
@@ -47,6 +55,14 @@
    "carta": "CXyz N.As.Ch. Knight",
    "bytes": 2246620,
    "hash": "ef9a85c29c"
+  },
+  {
+   "id": "dark_knight_lancer",
+   "arquivo": "dark_knight_lancer.glb",
+   "passcode": 67630394,
+   "carta": "Full Armored Dark Knight Lancer",
+   "bytes": 20321776,
+   "hash": "4087c3b348"
   },
   {
    "id": "drake_shark",
