@@ -897,9 +897,10 @@ function findCardNear(rgba, Hg, gk, gr) {
 // Plano B quando findCardNear não acha (cartas encostadas, borda fraca, passo em mm errado): compara a vista de
 // cima atual com a do cadastro (casa vazia). O que mudou e tem tamanho de carta é a carta; a direção do lado
 // longo diz ATK/DEF. Tolerante a tamanho (só a direção importa aqui).
-function findCardByDiff(rgba, Hg, gk, gr, ref, tol = 1) {
+function findCardByDiff(rgba, Hg, gk, gr, ref, tol = 1, gain = null) {
   const ppm = 2, R = rectify(rgba, Hg, gk, gr, 1.1, 0.8, ppm);
   const d = new cv.Mat(), g = new cv.Mat(), bw = new cv.Mat();
+  if (gain) { const px = R.img.data; for (let i = 0; i < px.length; i += 4) for (let c = 0; c < 3; c++) { const v = px[i + c] * gain[c]; px[i + c] = v > 255 ? 255 : v; } }
   cv.absdiff(R.img, ref, d); R.img.delete();
   cv.cvtColor(d, g, cv.COLOR_RGBA2GRAY); d.delete();
   cv.threshold(g, bw, 40, 255, cv.THRESH_BINARY); g.delete();
@@ -945,6 +946,8 @@ function wingScore(rgba, Hg, gk, gr, ref, tableG, band = WING_BAND) {
     const u = Math.round(W / 2 + x * ppm), v = Math.round(H / 2 + y * ppm); if (u < 0 || v < 0 || u >= W || v >= H) continue; const i = v * W + u; n++; if (Math.abs(A[i] * g - B[i]) > 25) c++; } return n ? c / n : 0; };
   let best = null;
   for (let sh = -8; sh <= 8; sh += 2) { const l = frac(sh - 39, sh - 31), r = frac(sh + 31, sh + 39); const m = Math.min(l, r); if (!best || m > best.m) best = { m, M: Math.max(l, r), sh }; }
+  const band2 = (y0, y1) => { let n = 0, c = 0; for (let y = y0; y <= y1; y++) for (let x = -20; x <= 20; x++) { const u = Math.round(W / 2 + x * ppm), v = Math.round(H / 2 + y * ppm); if (u < 0 || v < 0 || u >= W || v >= H) continue; const i = v * W + u; n++; if (Math.abs(A[i] * g - B[i]) > 25) c++; } return n ? c / n : 0; };
+  best.e = Math.min(band2(-42, -35), band2(35, 42));
   a.delete(); b.delete(); return best;
 }
 /** Cantos da carta na imagem (para recortar e identificar), ampliados por "grow". */

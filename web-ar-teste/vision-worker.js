@@ -16,6 +16,7 @@ const WEAK_INLIERS = 40, HOLD_PX = 4, DEFORM_MAX = 0.6, DEFORM_CONFIRM = 5, MAX_
 const ORB_EVERY = 15, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5, RELOC_INLIERS = 40;
 const ID_MIN = 12, ID_ART_MIN = 10;
 const DEF_WING_MIN = 0.6;
+const END_UP_MIN = 0.45, END_RATIO = 1.2;
 const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
 let ready = false, cardIndex = null;
@@ -462,8 +463,12 @@ function findCardAt(k, fast, forPos) {
   let b = null, d = null, w = null, edge = null;   // edge: borda como achada, antes do filtro do verso impresso
   if (fast && refTop[k]) try {
     d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]);
+    // v1.44: Zona Extra sem mancha com forma de carta: tenta com a luz da mesa compensada; só troca se melhorar
+    if (/^EXTRA_MZ_/.test(k) && lastTG && !(d && d.l / d.s >= 1.32)) { const x = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], 1, lastTG); if (x && (!d || x.l / x.s >= 1.32)) d = x; }
     if (/^MONSTER_/.test(k)) w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k], lastTG);
   } catch (e) { console.error(e); }
+  let endsUp = false;
+  if (w && w.e >= END_UP_MIN) { endsUp = true; w.m = 0; }
   // v1.41: o wing diz deitada e a diferença não confirma -> a borda desempata (12h59: M3 em pé dava wing 0,6–0,8 e o monstro ia para
   // DEF). Borda de carta inteira em pé = em pé; se ela coincide com o verso impresso do tapete, só vale junto com a diferença em pé
   // (sozinha, a moldura impressa aparecia em volta de carta deitada: 12h00_1; e em casa vazia: 11h19).
@@ -480,11 +485,11 @@ function findCardAt(k, fast, forPos) {
     const p = refFrame[k];
     if (b && p && b.def === p.def && Math.hypot((b.gk - p.gk) * PITCH_MM[0], (b.gr - p.gr) * PITCH_MM[1]) < 12) b = null;
   } catch (e) { console.error(e); }
-  if (!b && !d && refTop[k]) try { d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
+  if (!b && !d && refTop[k]) try { d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], 1, /^EXTRA_MZ_/.test(k) ? lastTG : null); } catch (e) { console.error(e); }
   f = b || d;
   // v1.41 (só conferência ATK/DEF): carta em pé exatamente sobre o verso impresso era descartada com ele e, sem diferença, não havia
   // leitura nenhuma: o monstro ficava em defesa (12h59: M1, 129–135 s). Pontas escuras dos dois lados (wing baixo) = não está deitada.
-  if (!f && forPos && lastObsOK[k] && w && w.m < UP_WING_MAX && edge && !edge.def && edge.l >= UP_L_MIN && edge.l <= UP_L_MAX && edge.l / edge.s >= UP_RATIO) f = edge;
+  if (!f && forPos && lastObsOK[k] && w && w.m < UP_WING_MAX && edge && !edge.def && edge.l >= UP_L_MIN && edge.l <= UP_L_MAX && edge.l / edge.s >= (endsUp ? END_RATIO : UP_RATIO)) f = edge;
   // v1.43: Zona Extra, carta em pé em cima da moldura impressa: descartada como "verso" e sem diferença = nenhuma leitura, e o
   // monstro ficava em defesa (15h32: E1 sem voltar a ATK). Casa lida ocupada e pontas escuras só de um lado ou nenhum = vale a borda.
   if (!f && forPos && /^EXTRA_MZ_/.test(k) && lastObsOK[k] && edge && !edge.def && edge.l >= UP_L_MIN && edge.l <= 92 && edge.l / edge.s >= UP_RATIO && Math.abs(edge.gk - z.k) <= 0.2 && Math.abs(edge.gr - z.rr) <= 0.2) {
@@ -505,6 +510,7 @@ function findCardAt(k, fast, forPos) {
   // ficava ambígua por segundos (15h32: M4 virada em 68,9 s só trocou em 72,4 s).
   if (/^MONSTER_/.test(k) && refTop[k] && (!f || !f.def || f.l / f.s < 1.32)) {
     if (!w) try { w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k], lastTG); } catch (e) { console.error(e); }
+    if (w && w.e >= END_UP_MIN) { endsUp = true; w.m = 0; }
     if (w && w.m >= DEF_WING_MIN) f = { gk: z.k + w.sh / PITCH_MM[0], gr: z.rr, th: 0, s: 59, l: 86, def: true };
   }
   // Carta "da casa" = centro mais perto desta casa que da vizinha. Com a grade um pouco deslocada, a busca de uma casa
@@ -513,7 +519,7 @@ function findCardAt(k, fast, forPos) {
   if (f) f.own = Math.abs(f.gk - z.k) <= 0.5 && Math.abs(f.gr - z.rr) <= 0.5;
   // Pilha (Xyz: carta de cima + materiais de lado) ou mancha da diferença: quase quadrada (> 1,32 de lado longo/curto não é carta sozinha
   // 86/59 = 1,46), então a direção do lado longo — e o ATK/DEF dela — não vale. O topo da pilha é lido na identificação.
-  if (f) f.ambiguous = f.l / f.s < 1.32;
+  if (f) f.ambiguous = f.l / f.s < 1.32 && !(endsUp && !f.def && f.l >= 80 && f.l / f.s >= END_RATIO);
   // v1.43: na Zona Extra, "em pé" pela diferença com mancha comprida demais ou fora do centro não decide (11h03: carta DEITADA lida
   // como em pé por manchas 53 × 101 e 54 × 83 deslocadas 0,29 casa, e o monstro voltava a ATK 3 s antes da carta).
   if (f && f.byDiff && !f.def && /^EXTRA_MZ_/.test(k) && (f.l > 92 || Math.abs(f.gk - z.k) > EXTRA_MAX_OFF || Math.abs(f.gr - z.rr) > EXTRA_MAX_OFF)) f.ambiguous = true;
