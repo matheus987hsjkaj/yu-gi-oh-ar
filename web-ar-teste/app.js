@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.25");
+const vision = new Worker("vision-worker.js?v=1.26");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -373,7 +373,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.25&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.26&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -491,6 +491,15 @@ function onVision(m) {
     if (!t.state || !t.card || !summonZone(k) || PENDULUM.has(k) || m.obs[k] == null || idState[k] && idState[k].busy) continue;
     if (ZoneLogic.reidStep(t, performance.now(), true, STILL_MAX)) { idState[k] = { tries: 0, reid: true, busy: true }; identifyZone(k); }
   }
+  // Casa ocupada que desistiu da identificação (4 falhas): a carta continua lá e a vista pode ter melhorado (mão saiu, ângulo, foco).
+  // Antes nunca mais tentava: o Shark Drake em M2 ficou ~20 s sem monstro com a carta na mesa (22h01).
+  for (const [k, t] of Object.entries(track)) {
+    const id = idState[k];
+    if (!t.state || t.card || !summonZone(k) || m.obs[k] == null || !id || !id.gaveUp || id.busy || (id.rounds || 0) >= ID_RETRY_ROUNDS) continue;
+    if (t.mot >= STILL_MAX || performance.now() - id.gaveUp < ID_RETRY_MS[id.gaveFound ? 0 : 1]) continue;
+    idState[k] = { tries: 0, rounds: (id.rounds || 0) + 1, vote: id.vote };
+    identifyZone(k);
+  }
   for (const c of zr.changes) { if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "zona", k: c.k, de: c.old, para: c.now }); onZoneChange(c.k, c.old, c.now); }
   // Remoção rápida: a leitura da casa diz "vazia" para uma casa com monstro -> confere já se há carta (diferença com a casa
   // vazia), sem esperar o rodízio de checkPositions (5 monstros = 1,25 s por casa). Mão se mexendo na casa: espera.
@@ -589,11 +598,14 @@ function cardPosition(k) {                                      // Promise: "DEF
 // ---------- monstros 3D ----------
 // Identificação (no worker): acha a carta perto da zona, recorta a arte em ALTA resolução e procura no índice.
 // Reconhecida + modelo → monstro 3D; reconhecida sem modelo → painel com o nome; não reconhecida → painel "?".
-const idState = {};                 // zona -> { tries, timer }
+const idState = {};                 // zona -> { tries, timer, gaveUp, gaveFound, rounds, vote }
+const ID_VOTE_MIN = 8;              // pontuação mínima do palpite para valer como voto (ver onIdentified)
+const ID_RETRY_MS = [2500, 6000];   // casa ocupada sem carta reconhecida: nova rodada após isto (achou carta / não achou nada)
+const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na casa não gasta o worker para sempre)
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.25")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.26")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -621,6 +633,12 @@ function onIdentified(m) {
     const dup = ZoneLogic.duplicateOf(track, k, m.best, m.found, m.byCard, (j) => { const z = reg.zones[j]; return [z.k, z.rr]; });
     if (dup) { if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "duplicata", k, de: dup, carta: m.best.name }); m.ok = false; m.byCard = false; }
   }
+  // Voto: a mesma carta como melhor palpite em 2 tentativas seguidas, com pontuação baixa mas real (>= ID_VOTE_MIN), vale como
+  // reconhecida. Medido (22h01): Ray Lancer em M1 deu 21 e 10 pontos com a carta certa, e ficou sem monstro por falta de margem.
+  if (!m.ok && m.best && m.best.score >= ID_VOTE_MIN && !id.reid) {
+    if (id.vote && id.vote.passcode === m.best.passcode) id.vote.n++; else id.vote = { passcode: m.best.passcode, n: 1 };
+    if (id.vote.n >= 2 && m.found) { m.ok = true; m.byCard = true; if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "voto", k, carta: m.best.name }); }
+  } else if (!m.ok) id.vote = null;
   if (id.reid) {                                               // casa já ocupada: a carta pode ter sido trocada/empilhada (Xyz)
     const same = m.ok && track[k].card && track[k].card.passcode === m.best.passcode;
     if (m.ok && !same) { id.reid = false; id.busy = false; }      // outra carta reconhecida: segue o fluxo normal e troca o monstro
@@ -641,7 +659,7 @@ function onIdentified(m) {
     setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");
   } else if (++id.tries < 4) {
     id.timer = setTimeout(() => identifyZone(k), 80);       // tenta de novo (mão saindo, foco, etc.)
-  } else if (PENDULUM.has(k)) {
+  } else if ((id.gaveUp = performance.now(), id.gaveFound = !!m.found, true) && PENDULUM.has(k)) {
     setStatus("Não reconheci a carta da Zona do Pêndulo: nenhum monstro.", "warn");   // sem saber se é Pêndulo, não invoca
   } else if (!m.found) {
     // a casa "mudou" mas não há nada com forma de carta: reflexo, sombra ou grade fora do lugar. Nada aparece.
