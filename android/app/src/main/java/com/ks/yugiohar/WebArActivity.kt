@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.ViewGroup
@@ -51,6 +52,10 @@ class WebArActivity : AppCompatActivity() {
     private var loadedLens = ""
     private val binary by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER) }
     @Volatile private var sending = false
+    // ritmo da câmera: a página responde "k" quando terminou o quadro (página v1.42+); sem resposta nunca vista, vale o ritmo antigo
+    @Volatile private var pageAcks = false
+    @Volatile private var waiting = false
+    @Volatile private var lastPost = 0L
     @Volatile private var camWanted = false
 
     private val pickFiles = registerForActivityResult(ActivityResultContracts.GetMultipleContents()) { uris ->
@@ -116,7 +121,7 @@ class WebArActivity : AppCompatActivity() {
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
-        camera = NativeCamera(this) { jpeg -> sendFrame(jpeg) }
+        camera = NativeCamera(this, { canSendFrame() }) { jpeg -> sendFrame(jpeg) }
         loadPage()
     }
 
@@ -142,6 +147,7 @@ class WebArActivity : AppCompatActivity() {
         val p = port ?: return
         if (sending) return                      // a página ainda não pegou o anterior: descarta (sem fila)
         sending = true
+        waiting = true; lastPost = SystemClock.elapsedRealtime()
         web.post {
             try {
                 if (binary) p.postMessage(WebMessageCompat(jpeg))
@@ -151,12 +157,25 @@ class WebArActivity : AppCompatActivity() {
         }
     }
 
+    /** Só converte e envia quando a página está livre: sem fila e sempre o quadro mais novo da câmera. */
+    private fun canSendFrame(): Boolean {
+        if (port == null || sending) return false
+        val since = SystemClock.elapsedRealtime() - lastPost
+        return if (pageAcks) !waiting || since > 500 else since >= 45       // 500 ms: resposta perdida
+    }
+
     private fun openPort() {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)) return
         val ch = WebViewCompat.createWebMessageChannel(web)
         port?.let { try { it.close() } catch (_: Exception) {} }
         port = ch[0]
+        pageAcks = false; waiting = false
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_PORT_SET_MESSAGE_CALLBACK)) {
+            ch[0].setWebMessageCallback(object : WebMessagePortCompat.WebMessageCallbackCompat() {
+                override fun onMessage(p: WebMessagePortCompat, message: WebMessageCompat?) { pageAcks = true; waiting = false }
+            })
+        }
         WebViewCompat.postWebMessage(web, WebMessageCompat("ygo-cam", arrayOf(ch[1])), Uri.parse("*"))
     }
 

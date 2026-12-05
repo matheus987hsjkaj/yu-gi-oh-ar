@@ -10,8 +10,8 @@ android {
         applicationId = "com.ks.yugiohar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.5"
+        versionCode = 4
+        versionName = "0.6"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // Poco e emulador
     }
     buildTypes { getByName("debug") { isMinifyEnabled = false } }

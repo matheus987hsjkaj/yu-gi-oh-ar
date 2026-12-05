@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.SystemClock
 import android.os.HandlerThread
+import android.util.Log
 import android.util.Size
 import java.io.ByteArrayOutputStream
 import kotlin.math.abs
@@ -24,17 +25,17 @@ import kotlin.math.tan
 /**
  * Câmera do app pelo Camera2: abre QUALQUER id que o sistema deixe abrir, inclusive os que não aparecem na lista
  * (no Poco X6 Pro a grande-angular 0,6x é o id 2, 96°, invisível para o navegador/WebView e para o CameraX).
- * Entrega JPEG (~1280×960, até 20 por segundo) para a página, que desenha num canvas e usa como se fosse a câmera.
+ * Entrega JPEG (~1280×960) para a página, no ritmo em que ela consegue consumir (até a taxa da câmera), sempre o quadro mais novo;
+ * a página desenha num canvas e usa como se fosse a câmera.
  * Ordem de tentativa: o id escolhido e, se falhar, o "0".
  */
-class NativeCamera(private val ctx: Context, private val onJpeg: (ByteArray) -> Unit) {
+class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean = { true }, private val onJpeg: (ByteArray) -> Unit) {
     private val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null
-    private var lastSent = 0L
     @Volatile var status = "parada"; private set
     @Volatile var fovDeg = 68.0; private set
     @Volatile var openedId = ""; private set
@@ -43,6 +44,9 @@ class NativeCamera(private val ctx: Context, private val onJpeg: (ByteArray) -> 
     @Volatile var jpegMs = 0.0; private set
     @Volatile var ageMs = -1.0; private set
     private var realtimeClock = false
+    @Volatile var sentPerSec = 0.0; private set
+    private var rateT = 0L
+    private var rateN = 0
 
     /** Campo de visão horizontal (graus) de um id, com o zoom aplicado. */
     fun fovOf(id: String, zoom: Float = 1f): Double {
@@ -90,14 +94,20 @@ class NativeCamera(private val ctx: Context, private val onJpeg: (ByteArray) -> 
             r.setOnImageAvailableListener({ rd ->
                 val img = rd.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
-                    val now = System.nanoTime()
-                    if (now - lastSent >= 50_000_000L) {      // no máximo 20 quadros/s para a página
-                        lastSent = now
-                        if (realtimeClock) { val a = (SystemClock.elapsedRealtimeNanos() - img.timestamp) / 1e6; ageMs = if (ageMs < 0) a else 0.9 * ageMs + 0.1 * a }
+                    // v0.6: quem dita o ritmo é a página (canSend). Antes: "no máximo 1 a cada 50 ms" numa câmera de 33 ms = só 15/s.
+                    if (canSend()) {
+                        val now = System.nanoTime()
                         val jpeg = toJpeg(img)
                         val ms = (System.nanoTime() - now) / 1e6; jpegMs = if (jpegMs == 0.0) ms else 0.9 * jpegMs + 0.1 * ms
-                        onJpeg(jpeg)
-                        frames++
+                        // idade do quadro no envio (sensor -> agora): vai no rodapé "YGT1" + float32; a página usa como horário de captura
+                        var age = -1.0
+                        if (realtimeClock) { age = (SystemClock.elapsedRealtimeNanos() - img.timestamp) / 1e6; ageMs = if (ageMs < 0) age else 0.9 * ageMs + 0.1 * age }
+                        onJpeg(withAge(jpeg, age.toFloat()))
+                        frames++; rateN++
+                        if (now - rateT > 2_000_000_000L) {
+                            if (rateT != 0L) { sentPerSec = rateN * 1e9 / (now - rateT); Log.i("YGOCam", "enviados %.1f/s · JPEG %.0f ms · idade %.0f ms".format(sentPerSec, jpegMs, ageMs)) }
+                            rateT = now; rateN = 0
+                        }
                     }
                 } finally { img.close() }
             }, handler)
@@ -106,10 +116,14 @@ class NativeCamera(private val ctx: Context, private val onJpeg: (ByteArray) -> 
             val req = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                 addTarget(r.surface)
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                // teto 30 fps com o maior mínimo até 24: mantém quadros frequentes sem forçar exposição curta demais no escuro
+                val ranges = ch.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                val fpsRange = ranges?.filter { it.upper == 30 && it.lower <= 24 }?.maxByOrNull { it.lower }
+                if (fpsRange != null) set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
                 if (Build.VERSION.SDK_INT >= 28) {
                     val modes = ch.get(CameraCharacteristics.DISTORTION_CORRECTION_AVAILABLE_MODES)
-                    if (modes != null && CaptureRequest.DISTORTION_CORRECTION_MODE_HIGH_QUALITY in modes)
-                        set(CaptureRequest.DISTORTION_CORRECTION_MODE, CaptureRequest.DISTORTION_CORRECTION_MODE_HIGH_QUALITY)
+                    if (modes != null && CaptureRequest.DISTORTION_CORRECTION_MODE_FAST in modes)      // FAST: não reduz a taxa nem atrasa o quadro
+                        set(CaptureRequest.DISTORTION_CORRECTION_MODE, CaptureRequest.DISTORTION_CORRECTION_MODE_FAST)
                 }
                 if (Build.VERSION.SDK_INT >= 30) {           // câmera lógica com zoom < 1 (0,6x): usa o mínimo
                     val zr = ch.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)
@@ -131,21 +145,37 @@ class NativeCamera(private val ctx: Context, private val onJpeg: (ByteArray) -> 
         } catch (e: Exception) { status = "id $id configurar: ${e.javaClass.simpleName} ${e.message}" }
     }
 
+    private var nv21 = ByteArray(0)
+    private var uRow = ByteArray(0)
+    private var vRow = ByteArray(0)
+    private val jpegOut = ByteArrayOutputStream(1 shl 19)
+
     private fun toJpeg(img: android.media.Image): ByteArray {
         val w = img.width; val h = img.height
-        val nv21 = ByteArray(w * h * 3 / 2)
+        if (nv21.size != w * h * 3 / 2) nv21 = ByteArray(w * h * 3 / 2)
         val y = img.planes[0]; val u = img.planes[1]; val v = img.planes[2]
         val yb = y.buffer; val yRow = y.rowStride
         var o = 0
         for (row in 0 until h) { yb.position(row * yRow); yb.get(nv21, o, w); o += w }
+        // croma: copia cada linha de uma vez e intercala no array (ler byte a byte do ByteBuffer era lento)
         val ub = u.buffer; val vb = v.buffer; val cRow = u.rowStride; val cPix = u.pixelStride
-        for (row in 0 until h / 2) for (col in 0 until w / 2) {
-            val p = row * cRow + col * cPix
-            nv21[o++] = vb.get(p); nv21[o++] = ub.get(p)
+        if (uRow.size < cRow) { uRow = ByteArray(cRow); vRow = ByteArray(cRow) }
+        val last = (w / 2 - 1) * cPix + 1
+        for (row in 0 until h / 2) {
+            ub.position(row * cRow); ub.get(uRow, 0, minOf(last, ub.remaining()))
+            vb.position(row * cRow); vb.get(vRow, 0, minOf(last, vb.remaining()))
+            var p = 0
+            for (col in 0 until w / 2) { nv21[o++] = vRow[p]; nv21[o++] = uRow[p]; p += cPix }
         }
-        val out = ByteArrayOutputStream(w * h / 4)
-        YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 85, out)
-        return out.toByteArray()
+        jpegOut.reset()
+        YuvImage(nv21, ImageFormat.NV21, w, h, null).compressToJpeg(Rect(0, 0, w, h), 85, jpegOut)
+        return jpegOut.toByteArray()
+    }
+
+    private fun withAge(jpeg: ByteArray, age: Float): ByteArray {
+        val out = jpeg.copyOf(jpeg.size + 8)
+        java.nio.ByteBuffer.wrap(out, jpeg.size, 8).order(java.nio.ByteOrder.LITTLE_ENDIAN).put("YGT1".toByteArray()).putFloat(age)
+        return out
     }
 
     fun stop() {
