@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.48";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.49";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -328,6 +328,21 @@ export function liveCount() { return Object.keys(live).length; }
 
 // Tamanho do monstro EM MOVIMENTO: a caixa do modelo parado (pose de repouso) não inclui asas abertas etc.
 // Junta a caixa exata (ossos aplicados) de 6 momentos do Idle. Uma vez por modelo.
+// Caixa só do CORPO. As peças de efeito (explosão, escudo, raios) ficam recolhidas a tamanho zero no Idle, mas LONGE do corpo
+// (Armor Fortress: explosão a 1,65 à frente; corpo com 0,49): entravam na medida e o monstro saía minúsculo.
+const FX_NAME = /^(fx|explosion|shield|beam)/i, tmpMesh = new THREE.Box3(), tmpSize = new THREE.Vector3();
+function bodyBox(obj, out) {
+  out.makeEmpty();
+  obj.traverse((o) => {
+    if (!o.isMesh || FX_NAME.test(o.name) || FX_NAME.test((Array.isArray(o.material) ? o.material[0] : o.material).name || "")) return;
+    tmpMesh.setFromObject(o, true);
+    const d = tmpMesh.getSize(tmpSize);
+    if (Math.max(d.x, d.y, d.z) > 1e-5) out.union(tmpMesh);
+  });
+  if (out.isEmpty()) out.setFromObject(obj, true);
+  return out;
+}
+
 function fitScale(gltf, obj, mixer, actions, id) {
   if (gltf.userData.fitScale) return gltf.userData.fitScale;
   const parent = obj.parent; obj.removeFromParent(); obj.position.set(0, 0, 0); obj.rotation.set(0, 0, 0); obj.scale.setScalar(1);
@@ -335,11 +350,11 @@ function fitScale(gltf, obj, mixer, actions, id) {
   if (a) {
     a.reset().play();
     const d = a.getClip().duration || 1;
-    for (let i = 0; i < 6; i++) { mixer.setTime((d * i) / 6); obj.updateMatrixWorld(true); tmp.setFromObject(obj, true); box.union(tmp); }
+    for (let i = 0; i < 6; i++) { mixer.setTime((d * i) / 6); obj.updateMatrixWorld(true); bodyBox(obj, tmp); box.union(tmp); }
     a.stop(); mixer.setTime(0);
     const cen = (act) => { // centro (x,z) da caixa animada num clipe: média de 6 momentos
       let sx = 0, sz = 0; const c = new THREE.Vector3(), dd = act.getClip().duration || 1; act.reset().play();
-      for (let i = 0; i < 6; i++) { mixer.setTime((dd * i) / 6); obj.updateMatrixWorld(true); tmp.setFromObject(obj, true); tmp.getCenter(c); sx += c.x; sz += c.z; }
+      for (let i = 0; i < 6; i++) { mixer.setTime((dd * i) / 6); obj.updateMatrixWorld(true); bodyBox(obj, tmp); tmp.getCenter(c); sx += c.x; sz += c.z; }
       act.stop(); mixer.setTime(0); return [sx / 6, sz / 6];
     };
     // Giro do corpo na guarda: em alguns .glb o Defense_Idle gira o nó raiz em torno da vertical (medido: Abyss Shark 65°,
@@ -365,7 +380,7 @@ function fitScale(gltf, obj, mixer, actions, id) {
         if (Math.abs(dy) > (10 * Math.PI) / 180 && tilt < (30 * Math.PI) / 180) gltf.userData.defYaw = { dy, ci, cd };
       }
     }
-  } else { obj.updateMatrixWorld(true); box.setFromObject(obj, true); }
+  } else { obj.updateMatrixWorld(true); bodyBox(obj, box); }
   if (parent) parent.add(obj);
   const size = box.getSize(new THREE.Vector3());
   const foot = Math.max(size.x, size.z, 1e-3), hgt = Math.max(size.y, 1e-3);
