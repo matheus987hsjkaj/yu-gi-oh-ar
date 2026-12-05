@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.37");
+const vision = new Worker("vision-worker.js?v=1.38");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -367,13 +367,13 @@ vision.onmessage = (e) => {
   else if (m.type === "frame") { visionBusy = false; if (!m.error) onVision(m); }
   else if (m.type === "identify") onIdentified(m);
   else if (m.type === "idPrep") onIdPrep(m);
-  else if (m.type === "findCard") { if (m.purpose === "gone") goneBusy = false; onFoundCard(m); }
+  else if (m.type === "findCard") { if (m.purpose === "gone") goneBusy = false; if (m.purpose === "pos") posBusy = 0; onFoundCard(m); }
 };
 vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na visão em segundo plano: " + e.message, "bad"); };
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.37&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.38&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -389,6 +389,7 @@ function onIdPrep(m) {
   const bmp = idBmp[m.k]; delete idBmp[m.k];
   if (!bmp) return;
   if (m.error || !m.job || !idReady) { bmp.close(); if (m.error) onIdentified({ k: m.k, ok: false, error: m.error }); return; }
+  m.job.seq = m.seq;
   idWorker.postMessage({ type: "idRun", job: m.job, bmp }, [bmp]);
 }
 let regSent = false;
@@ -548,20 +549,28 @@ function updateShownPose() {
   if (window.AR3D) AR3D.updatePose(mul3(Hcur, reg.H));
 }
 
-// Ataque/defesa: girar a carta não muda a ocupação da casa, então nada avisaria a troca. A cada ~0,5 s confere uma
-// casa com monstro (rodízio): carta deitada = DEF, em pé = ATK. Só com a casa parada e 2 leituras iguais seguidas.
-const POS_EVERY_MS = 250, POS_CONFIRM = 2, GONE_CONFIRM = 3, HELD_DIM = 3;
+// Ataque/defesa: girar a carta não muda a ocupação da casa, então nada avisaria a troca. Confere uma casa com monstro por vez
+// (um pedido em voo); a casa onde a mão passou ou com mudança por confirmar vai na frente e mais rápido (ZoneLogic.posPick).
+const POS_EVERY_MS = 250, POS_HOT_MS = 120, GONE_CONFIRM = 3, HELD_DIM = 3;
 const zoneSt = { bad: false };      // estado do ZoneLogic (pose duvidosa)
-let posTurn = 0, posLast = 0;
+let posTurn = 0, posLast = 0, posBusy = 0;
 function checkPositions() {
   const now = performance.now();
-  if (!window.AR3D || now - posLast < POS_EVERY_MS) return;
+  if (!window.AR3D || (posBusy && now - posBusy < 2000)) return;
   const ks = Object.keys(track).filter((k) => summonZone(k) && !PENDULUM.has(k) && track[k].state && track[k].pos);
-  if (!ks.length) return;
-  posLast = now;
-  const k = ks[posTurn++ % ks.length], t = track[k];
-  if (t.mot >= 3 * STILL_MAX) return;                       // mão bem em cima da carta: espera (celular mexendo não impede)
-  vision.postMessage({ type: "findCard", k, purpose: "pos" });
+  for (const k of ks) if (track[k].mot >= 1.6 * ZoneLogic.P.STILL_MAX) track[k].posHand = now;
+  const pick = ZoneLogic.posPick(track, ks.filter((k) => !(track[k].mot >= 1.6 * ZoneLogic.P.STILL_MAX)), now, posTurn);   // mão em cima da carta: espera
+  if (!pick || now - posLast < (pick.hot ? POS_HOT_MS : POS_EVERY_MS)) return;
+  posLast = now; posTurn++; posBusy = now;
+  vision.postMessage({ type: "findCard", k: pick.k, purpose: "pos" });
+}
+function applyPosition(k, p, found, via) {
+  const t = track[k];
+  t.pos = p; t.posPend = null; t.posN = 0; t.posAt = performance.now();
+  AR3D.setPosition(k, p);
+  if (found) AR3D.setAnchor(k, [found.gk, found.gr]);
+  if (Diag.on) Diag.events.push({ t: Math.round(t.posAt), ev: "posicao", k, para: p, via });
+  setStatus(p === "DEF" ? "Modo de defesa." : "Modo de ataque.", "ok");
 }
 const posWaiters = {};
 function onFoundCard(m) {
@@ -579,26 +588,19 @@ function onFoundCard(m) {
     return;
   }
   t.goneN = 0;
-  if (f.ambiguous) { t.posPend = null; t.posN = 0; return; }       // pilha/mancha quase quadrada: o ATK/DEF dela não vale (vale o da carta de cima, lido na identificação)
-  const p = f.def ? "DEF" : "ATK";
-  if (p === t.pos) { t.posPend = null; t.posN = 0; return; }
-  if (p === t.posPend) t.posN++; else { t.posPend = p; t.posN = 1; }
-  // pilha de Xyz: a mancha alargada pelos materiais parece carta deitada; mudar de posição exige o triplo de leituras.
-  // DEF -> ATK exige o dobro: de longe (e com pilha) a leitura de "em pé" aparece sozinha em ~1 de 5 leituras (23h14: findCard repetido
-  // numa carta parada deu def:true em 3 de 13 leituras) e o monstro em defesa voltava a ataque sem ninguém mexer na carta.
-  if (t.posN < (t.pile ? 3 : 1) * POS_CONFIRM * (t.pos === "DEF" ? 2 : 1)) return;
-  t.pos = p; t.posPend = null; t.posN = 0;
-  AR3D.setPosition(k, p);
-  AR3D.setAnchor(k, [f.gk, f.gr]);
-  setStatus(p === "DEF" ? "Modo de defesa." : "Modo de ataque.", "ok");
+  if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "leitura-pos", k, def: f.def, amb: f.ambiguous, mot: t.mot });
+  if (t.mot >= 1.6 * ZoneLogic.P.STILL_MAX) return;
+  const p = ZoneLogic.posStep(t, f, performance.now());
+  if (p) applyPosition(k, p, f, "conferencia");
 }
 function cardPosition(k) {                                      // Promise: "DEF" | "ATK" | null
-  return new Promise((res) => { posWaiters[k] = (f) => res(f ? (f.def ? "DEF" : "ATK") : null); vision.postMessage({ type: "findCard", k }); });
+  return new Promise((res) => { posWaiters[k] = (f) => res(f && !f.ambiguous ? (f.def ? "DEF" : "ATK") : null); vision.postMessage({ type: "findCard", k }); });
 }
 
 // ---------- monstros 3D ----------
 // Identificação (no worker): acha a carta perto da zona, recorta a arte em ALTA resolução e procura no índice.
 // Reconhecida + modelo → monstro 3D; reconhecida sem modelo → painel com o nome; não reconhecida → painel "?".
+let idSeq = 0;                       // número do pedido de identificação: resultado pedido antes da última mudança da casa é descartado
 const idState = {};                 // zona -> { tries, timer, gaveUp, gaveFound, rounds, vote }
 const ID_VOTE_MIN = 8;              // pontuação mínima do palpite para valer como voto (ver onIdentified)
 const ID_RETRY_MS = [2500, 6000];   // casa ocupada sem carta reconhecida: nova rodada após isto (achou carta / não achou nada)
@@ -606,7 +608,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.37")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.38")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -616,18 +618,20 @@ async function identifyZone(k) {
   try { bmp = await createImageBitmap(video); } catch (e) { return; }
   if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "identificar", k });
   const pile = !!(idState[k] && (idState[k].tries >= 1 || idState[k].reid)), dbg = Diag.on && Diag.crops < 14;
-  if (!idReady) { vision.postMessage({ type: "identify", k, bmp, pile, dbg }, [bmp]); return; }
+  const seq = ++idSeq; idState[k] && (idState[k].sentAt = performance.now());
+  if (!idReady) { vision.postMessage({ type: "identify", k, bmp, pile, dbg, seq }, [bmp]); return; }
   if (idBmp[k]) idBmp[k].close();
   idBmp[k] = bmp;
-  vision.postMessage({ type: "idPrep", k, pile, dbg });
+  vision.postMessage({ type: "idPrep", k, pile, dbg, seq });
 }
 function onIdentified(m) {
   if (Diag.on) { Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found, near: m.near, thumb: m.thumb, topScores: m.topScores, crop: m.dbg || undefined }); if (m.dbg) Diag.crops++; }
   const k = m.k, st = track[k] && track[k].state;
   if (!st) return;                                             // a carta saiu enquanto identificava
+  if (m.seq != null && m.seq < (track[k].gen || 0)) return;    // pedido anterior à última mudança desta casa (outra carta)
   if (m.error) console.warn("identificação:", m.error);
   track[k].fx = m.byCard && m.found ? [m.found.gk, m.found.gr] : null;
-  track[k].pile = !!(m.found && m.found.pile);
+  if (m.ok) track[k].pile = !!(m.found && m.found.pile);       // tentativa falha não apaga o que se sabe da carta
   if (m.byCard && m.found) AR3D.setAnchor(k, [m.found.gk, m.found.gr]);   // o monstro fica em cima da carta
   const id = idState[k] || (idState[k] = { tries: 0 }), r = m;
   if (m.ok && m.best) {
@@ -642,11 +646,16 @@ function onIdentified(m) {
   } else if (!m.ok) id.vote = null;
   if (id.reid) {                                               // casa já ocupada: a carta pode ter sido trocada/empilhada (Xyz)
     const same = m.ok && track[k].card && track[k].card.passcode === m.best.passcode;
+    // mesma carta, reconhecida no lugar: a posição dela vale na hora (130004 no 12h00: reconhecida em pé e o app seguia como antes)
+    if (same && m.byCard && m.found && !m.found.ambiguous && !PENDULUM.has(k) && !((track[k].posAt || 0) > (id.sentAt || 0))) {
+      const p = m.found.def ? "DEF" : "ATK"; if (p !== track[k].pos) applyPosition(k, p, m.found, "identificacao");
+    }
     if (m.ok && !same) { id.reid = false; id.busy = false; }      // outra carta reconhecida: segue o fluxo normal e troca o monstro
     else { if (same || ++id.tries >= 3) { id.busy = false; id.reid = false; id.tries = 0; } else id.timer = setTimeout(() => identifyZone(k), 150); return; }   // igual ou não reconheceu: mantém o monstro que já está
   }
-  const pos = PENDULUM.has(k) ? "ATK" : m.found && !m.found.ambiguous ? (m.found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada
-  track[k].pos = pos; track[k].posPend = null; track[k].posN = 0;
+  const pos = PENDULUM.has(k) ? "ATK" : m.found && !m.found.ambiguous ? (m.found.def ? "DEF" : "ATK") : track[k].pos || st;   // a carta achada diz melhor se está deitada
+  // tentativa que não reconhece não muda a posição de um monstro já em campo: o estado passava a ATK com o modelo em DEF e a conferência nunca corrigia
+  if (m.ok || !AR3D.hasMonster(k)) { track[k].pos = pos; track[k].posPend = null; track[k].posN = 0; }
   if (m.ok && PENDULUM.has(k) && !isPendulumCard(r.best.passcode)) {
     track[k].card = r.best;
     setStatus(`${r.best.name} na Zona do Pêndulo: não é carta de Pêndulo, nenhum monstro.`, "warn");
@@ -678,6 +687,7 @@ function summonZone(k) { return k.startsWith("MONSTER") || k.startsWith("EXTRA_M
 function dropAnchor(k) { if (window.AR3D) AR3D.setAnchor(k, null); }
 function onZoneChange(k, old, now) {
   if (!window.AR3D || !summonZone(k)) return;
+  if (!old !== !now) track[k].gen = ++idSeq;                   // carta nova ou retirada
   if (!old && now) {
     if (idState[k]) clearTimeout(idState[k].timer);
     idState[k] = { tries: 0 };

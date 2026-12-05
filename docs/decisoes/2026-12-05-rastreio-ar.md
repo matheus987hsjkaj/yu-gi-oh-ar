@@ -28,7 +28,7 @@ Referências: developers.google.com/ar/devices; 8thwall.org/blog/8th-wall-open-s
 
 ## Plano
 1. (v1.37, feito) cartas nunca movem a grade.
-2. Estado da carta: conferir casas com monstro continuamente, confirmar por tempo (~0,3 s), âncora segue a carta, descartar resultados de identificação velhos, registrar posição/âncora no diagnóstico.
+2. (v1.38 feito, falta no Poco) Estado da carta: conferir casas com monstro continuamente, confirmar por tempo (~0,3 s), âncora segue a carta, descartar resultados de identificação velhos, registrar posição/âncora no diagnóstico.
 3. Aparição: pré-carregar e compilar modelos (compileAsync + texturas) após o cadastro; miniatura das cartas fracas (Remora).
 4. Latência: app envia o horário real de captura e o quadro vai direto à visão (muda o APK); medir antes/depois.
 5. Predição com giroscópio (-100 ms) + translação: só se, depois do passo 4, ganhar offline.

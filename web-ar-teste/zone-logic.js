@@ -65,6 +65,29 @@ var ZoneLogic = (function () {
     }
     return null;
   }
-  return { P, step, poseTrusted, duplicateOf, reidStep, absorbedBy };
+  /** ATK/DEF de uma casa com monstro, a partir de uma leitura da carta (f: {def, ambiguous} | null). Leitura ambígua ou sem carta
+   *  não conta nem zera. Muda com leituras seguidas iguais que cubram >= POS.MS: ATK->DEF 2 (4 em pilha Xyz: os materiais de lado
+   *  parecem carta deitada); DEF->ATK 3. Atualiza t.pos e devolve a posição nova, ou null. */
+  const POS = { MS: 300, TTL_MS: 1500, DEF_READS: 2, DEF_PILE_READS: 4, ATK_READS: 3 };
+  function posStep(t, f, now) {
+    if (!f || f.ambiguous) return null;
+    const p = f.def ? "DEF" : "ATK";
+    if (p === t.pos) { t.posPend = null; t.posN = 0; return null; }
+    if (p !== t.posPend || now - t.posT > POS.TTL_MS) { t.posPend = p; t.posN = 0; t.posT0 = now; }
+    t.posN++; t.posT = now;
+    const need = p === "ATK" ? POS.ATK_READS : t.pile ? POS.DEF_PILE_READS : POS.DEF_READS;
+    if (t.posN < need || now - t.posT0 < POS.MS) return null;
+    t.pos = p; t.posPend = null; t.posN = 0;
+    return p;
+  }
+  /** Próxima casa a conferir. Casa "quente" (mão acabou de passar ou há mudança por confirmar) vai na frente, 2 vezes em 3.
+   *  Devolve { k, hot } ou null. turn: contador de chamadas. */
+  function posPick(track, ks, now, turn) {
+    const hot = ks.filter((k) => { const t = track[k]; return (t.posPend && now - t.posT < POS.TTL_MS) || (t.posHand && now - t.posHand < 2500); });
+    if (!ks.length) return null;
+    if (hot.length && turn % 3 !== 2) return { k: hot[(turn - Math.floor(turn / 3)) % hot.length], hot: true };
+    return { k: ks[(hot.length ? Math.floor(turn / 3) : turn) % ks.length], hot: hot.length > 0 };
+  }
+  return { P, POS, step, poseTrusted, duplicateOf, reidStep, absorbedBy, posStep, posPick };
 })();
 if (typeof module !== "undefined") module.exports = ZoneLogic;

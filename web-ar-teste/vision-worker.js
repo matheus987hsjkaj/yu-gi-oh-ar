@@ -407,18 +407,26 @@ const EXTRA_SIZE_TOL = 1.35;
 const PILE_BUDGET_MS = 300;   // busca da carta de cima de uma pilha: tempo máximo extra por identificação (roda no worker "id": não para o rastreio)   // medido: carta deitada na Zona Extra = 68×76 mm pela diferença (20h46); ver findCardAt
 let thumbs = [];
 const THUMB_OK = 0.55, THUMB_VOTE = 0.52, ID_VOTE_MIN_W = 8;   // 8 = ID_VOTE_MIN do app.js
-function findCardAt(k) {
+const DEF_EXTRA_WING = 0.35;   // Zona Extra: carta deitada sai 57–65 × 63–85 mm pela diferença (parece quadrada), wing 0,37–0,67; em pé wing <= 0,02 (12h00)
+// fast: conferência de ATK/DEF e de carta retirada. A busca por bordas custa ~50 ms (Node, 800 px) contra ~7 ms da diferença
+// e ~10 ms do wing, e rodava a cada 250 ms no worker do rastreio: só entra quando os dois baratos não respondem.
+function findCardAt(k, fast) {
   if (!lastLo || !lastHg) return null;
   const z = reg.zones[k]; let f = null;
   // Bordas (forma exata da carta) quando não é o verso impresso do tapete (mesmo lugar/direção do cadastro = verso);
   // senão a diferença com a casa vazia do cadastro (acha carta onde a borda falha, mas o contorno sai menos exato).
-  let b = null, d = null;
-  try {
+  let b = null, d = null, w = null;
+  if (fast && refTop[k]) try {
+    d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]);
+    if (/^MONSTER_/.test(k)) w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]);
+  } catch (e) { console.error(e); }
+  const cheap = fast && ((d && d.l / d.s >= 1.32) || (w && w.m >= DEF_WING_MIN) || (/^EXTRA_MZ_/.test(k) && d));
+  if (!cheap) try {
     b = findCardNear(lastLo, lastHg, z.k, z.rr);
     const p = refFrame[k];
     if (b && p && b.def === p.def && Math.hypot((b.gk - p.gk) * PITCH_MM[0], (b.gr - p.gr) * PITCH_MM[1]) < 12) b = null;
   } catch (e) { console.error(e); }
-  if (!b && refTop[k]) try { d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
+  if (!b && !d && refTop[k]) try { d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
   f = b || d;
   // Zona Extra: a moldura impressa é um retângulo azul vertical do tamanho de uma carta, com mais contraste que a carta. Com a
   // carta DEITADA por cima, a borda achava a moldura (ATK) — e lá a vista de cima sai ~1,1–1,3× maior que nas fileiras
@@ -431,7 +439,7 @@ function findCardAt(k) {
   if (f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) f = null;
   // Deitada que a borda/diferença não acha ou lê errado (11h03: M4 sem carta em quase todos os quadros): ver wingScore.
   if (/^MONSTER_/.test(k) && refTop[k] && (!f || !f.def || f.ambiguous)) {
-    let w = null; try { w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
+    if (!w) try { w = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
     if (w && w.m >= DEF_WING_MIN) f = { gk: z.k + w.sh / PITCH_MM[0], gr: z.rr, th: 0, s: 59, l: 86, def: true };
   }
   // Carta "da casa" = centro mais perto desta casa que da vizinha. Com a grade um pouco deslocada, a busca de uma casa
@@ -441,6 +449,10 @@ function findCardAt(k) {
   // Pilha (Xyz: carta de cima + materiais de lado) ou mancha da diferença: quase quadrada (> 1,32 de lado longo/curto não é carta sozinha
   // 86/59 = 1,46), então a direção do lado longo — e o ATK/DEF dela — não vale. O topo da pilha é lido na identificação.
   if (f) f.ambiguous = f.l / f.s < 1.32;
+  if (f && f.ambiguous && f.def && f.s >= 55 && /^EXTRA_MZ_/.test(k) && refTop[k]) try {
+    const x = wingScore(lastLo, lastHg, z.k, z.rr, refTop[k]);
+    if (x && x.m >= DEF_EXTRA_WING) f.ambiguous = false;
+  } catch (e) { console.error(e); }
   return f;
 }
 // Identificação em 2 partes. A comparação de arte é cara (0,2–1 s no celular) e, feita aqui, parava o rastreio: o campo
@@ -555,7 +567,7 @@ function identifyRun(job, hi) {
   const byCard = !!foundOut && (byThumb ? byThumb.sure : goodArt(r) || good(r));
   const ok = byCard || (!byThumb && good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
   return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
-    found: foundOut ? { gk: foundOut.gk, gr: foundOut.gr, def: foundOut.def, pile: !!(pile || byThumb), ambiguous: !pile && !byThumb && !!foundOut.ambiguous } : null, topDir, topScores, thumb: thumbC,
+    found: foundOut ? { gk: foundOut.gk, gr: foundOut.gr, def: foundOut.def, pile: !!pile, ambiguous: !pile && !byThumb && !!foundOut.ambiguous } : null, topDir, topScores, thumb: thumbC,
     near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg };
 }
 
@@ -654,14 +666,14 @@ async function pump() {
     try {
       if (msg.type === "init") out = await init();
       else if (!ready) out = { error: "visão ainda carregando" };
-      else if (msg.type === "idRun") { const hi = bitmapToMat(msg.bmp); try { out = identifyRun(msg.job, hi); } finally { hi.delete(); } }
+      else if (msg.type === "idRun") { const hi = bitmapToMat(msg.bmp); try { out = identifyRun(msg.job, hi); out.seq = msg.job.seq; } finally { hi.delete(); } }
       else if (msg.type === "register") out = register(msg);
       else if (!reg) out = { error: "sem cadastro" };
       else if (msg.type === "frame") out = onFrame(msg);
-      else if (msg.type === "identify") out = identify(msg);
-      else if (msg.type === "idPrep") out = { k: msg.k, job: idPrep(msg) };
+      else if (msg.type === "identify") { out = identify(msg); out.seq = msg.seq; }
+      else if (msg.type === "idPrep") out = { k: msg.k, seq: msg.seq, job: idPrep(msg) };
       else if (msg.type === "scanInit") out = scanInit(msg);
-      else if (msg.type === "findCard") { const f = findCardAt(msg.k); out = { k: msg.k, purpose: msg.purpose, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff } : null }; }
+      else if (msg.type === "findCard") { const f = findCardAt(msg.k, true); out = { k: msg.k, purpose: msg.purpose, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff, ambiguous: !!f.ambiguous } : null }; }
       else if (msg.type === "fixedCam") { fixedCam = msg.on; deformRun = null; out = {}; }
       else out = { error: "pedido desconhecido " + msg.type };
     } catch (e) { out = { k: msg.k, error: e.message, stack: e.stack }; if (msg.bmp && msg.bmp.close) try { msg.bmp.close(); } catch (_) {} }
