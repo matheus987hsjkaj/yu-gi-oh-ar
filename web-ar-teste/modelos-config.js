@@ -21,8 +21,8 @@ export const MODEL_CONFIG = {
   silent_honor_ark: { size: 1.25, passcode: 2419596, aliases: ["silent honor ark"] },            // Number 101: Silent Honor ARK
   bahamut_shark: { size: 1.0, passcode: 440556, aliases: ["bahamut"] },                         // Bahamut Shark
   // 2026-12-05: animados no Blender (7 ações: Idle, Summon, Attack, Defense, Defense_Idle, Damage, Destroy); tamanho do .glb normalizado pelo ar3d.
-  dark_knight_lancer: { size: 1.3, passcode: 67630394, aliases: ["full_armored_dark_knight_lancer"] },   // Full Armored Dark Knight Lancer (121.384 tris, 19,8 MB: versão pesada v4)
-  armor_fortress: { size: 1.0, passcode: 20145685, aliases: ["xyz_armor_fortress"] },                    // Xyz Armor Fortress (19.503 tris, 3,5 MB)
+  dark_knight_lancer: { size: 1.3, passcode: 67630394, aliases: ["full_armored_dark_knight_lancer"] },   // Full Armored Dark Knight Lancer (121.384 tris; texturas 4096→1024 na v1.34)
+  armor_fortress: { size: 1.5, passcode: 20145685, aliases: ["xyz_armor_fortress"] },                    // Xyz Armor Fortress (19.503 tris, 3,5 MB)
   xyz_remora: { size: 1.0, passcode: 43138260 },                                                 // Xyz Remora (precisa estar no índice: tools/card-data/add_cards.py)
 };
 export function sizeOf(id) { return (MODEL_CONFIG[id] && MODEL_CONFIG[id].size) || 1; }
