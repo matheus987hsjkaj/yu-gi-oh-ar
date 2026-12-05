@@ -88,6 +88,13 @@ var ZoneLogic = (function () {
     if (hot.length && turn % 3 !== 2) return { k: hot[(turn - Math.floor(turn / 3)) % hot.length], hot: true };
     return { k: ks[(hot.length ? Math.floor(turn / 3) : turn) % ks.length], hot: hot.length > 0 };
   }
-  return { P, POS, step, poseTrusted, duplicateOf, reidStep, absorbedBy, posStep, posPick };
+  /** Carta levantada para virar: a casa lê vazia e logo volta ocupada. mem: {card, at} guardado na retirada. Vale por BACK_MS e
+   *  só se a mesma carta não estiver viva em outra casa (foi movida). */
+  const BACK_MS = 3000;
+  function cameBack(mem, live, k, now) {
+    if (!mem || now - mem.at > BACK_MS) return null;
+    return Object.entries(live).some(([j, t]) => j !== k && t.card && t.card.passcode === mem.card.passcode) ? null : mem.card;
+  }
+  return { BACK_MS, cameBack, P, POS, step, poseTrusted, duplicateOf, reidStep, absorbedBy, posStep, posPick };
 })();
 if (typeof module !== "undefined") module.exports = ZoneLogic;
