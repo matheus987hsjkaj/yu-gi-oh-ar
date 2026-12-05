@@ -222,6 +222,7 @@ function onFrame(msg) {
 
 // ---------------------------------------------------------------- cartas
 const refTop = {}, refFrame = {};
+const EXTRA_SIZE_TOL = 1.35;   // medido: carta deitada na Zona Extra = 68×76 mm pela diferença (20h46); ver findCardAt
 function findCardAt(k) {
   if (!lastLo || !lastHg) return null;
   const z = reg.zones[k]; let f = null;
@@ -235,6 +236,14 @@ function findCardAt(k) {
   } catch (e) { console.error(e); }
   if (!b && refTop[k]) try { d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k]); } catch (e) { console.error(e); }
   f = b || d;
+  // Zona Extra: a moldura impressa é um retângulo azul vertical do tamanho de uma carta, com mais contraste que a carta. Com a
+  // carta DEITADA por cima, a borda achava a moldura (ATK) — e lá a vista de cima sai ~1,1–1,3× maior que nas fileiras
+  // medidas (carta deitada 75×96 mm no diagnóstico 20h46), então a carta real não passava no filtro de tamanho. A diferença com
+  // a casa vazia não vê a moldura (ela não mudou): com tolerância de tamanho, decide a posição quando discorda da borda.
+  if (/^EXTRA_MZ_/.test(k) && refTop[k]) {
+    let x = null; try { x = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], EXTRA_SIZE_TOL); } catch (e) { console.error(e); }
+    if (x && (!f || f.def !== x.def)) f = x;
+  }
   if (f && Math.hypot((f.gk - z.k) * PITCH_MM[0], (f.gr - z.rr) * PITCH_MM[1]) > 55) f = null;
   // Carta "da casa" = centro mais perto desta casa que da vizinha. Com a grade um pouco deslocada, a busca de uma casa
   // achava a carta da vizinha e a MESMA carta virava 2 monstros (print do Poco: 2 Big Jaws). A carta vizinha ainda conta

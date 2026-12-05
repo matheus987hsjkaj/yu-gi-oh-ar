@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.20");
+const vision = new Worker("vision-worker.js?v=1.21");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -565,7 +565,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.20")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.21")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -582,7 +582,6 @@ function onIdentified(m) {
   if (!st) return;                                             // a carta saiu enquanto identificava
   if (m.error) console.warn("identificação:", m.error);
   if (m.byCard && m.found) AR3D.setAnchor(k, [m.found.gk, m.found.gr]);   // o monstro fica em cima da carta
-  AR3D.setFacing(k, m.found && m.found.def ? m.topDir : null);            // carta deitada: o monstro olha para o lado do topo dela
   const id = idState[k] || (idState[k] = { tries: 0 }), r = m;
   const pos = PENDULUM.has(k) ? "ATK" : m.found ? (m.found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada
   track[k].pos = pos; track[k].posPend = null; track[k].posN = 0;

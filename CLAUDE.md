@@ -131,3 +131,9 @@
 ## v1.20 (diagnósticos 20h30, navegador v1.18)
 - Medido: aparecer demora por identificação, não por GLB (modelo pronto em 0,1–0,9 s): MONSTER_3 falhou 4 tentativas (score 0, found null/deslocado), MONSTER_2 ok na 3ª tentativa (score 9→35), scores aceitos 18–35. ST_1..ST_5 leem "ocupada" no começo e gastam 8 identificações inúteis (score 0) antes de sumirem.
 - Offline com quadros 800 px do diagnóstico não dá para reproduzir identify (score 0 em tudo): diagnóstico agora guarda `near` (carta achada, própria ou da vizinha), `topScores` e `crop` (cinza 140 px da casa em alta resolução, base64) nas primeiras 14 identificações. Decodificar: gray64 → w×h bytes.
+
+## v1.21 (diagnósticos 20h45–20h48: 20h46/20h45 navegador, 20h47/20h48 APK 0.4, tudo v1.20)
+- Causa defesa de lado: `faceFor` girava o root 90° (ou para o topo da carta) em DEF; além disso o clipe Defense_Idle de alguns .glb gira o nó raiz (medido: Abyss Shark 65°, Big Jaws 40°; Buzzsaw Shark 27° com tombo de 70°, não compensado). Agora root sempre π (olha o oponente) e o giro do clipe é desfeito no obj (`defYaw`, ar3d.js fitScale/placeObj). Headless: corpo ATK→DEF 65°→0°, 40°→1°.
+- Causa Zona Extra sem DEF: moldura azul impressa tem o tamanho de carta; borda achava a moldura (ATK) e a carta deitada (68×76 mm pela diferença) falhava o filtro de tamanho. `findCardAt` usa `findCardByDiff(..., EXTRA_SIZE_TOL=1.35)` nas EXTRA_MZ quando discorda da borda. Worker no 20h46: ATK em todos → DEF em 54/57; 20h47/20h48 (carta em ATK): 0 DEF falsos.
+- NÃO tratado: travamentos de pose (intervalos até 3 s no Chrome, 1,1–1,3 s no APK; tela 60 fps, tarefas longas ≤ 194 ms). Sem causa medida.
+- Aviso: 20h45/20h46 e 20h23/24 eram Chrome em Android 10 ("K"), não o APK.

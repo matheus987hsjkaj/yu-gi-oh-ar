@@ -877,7 +877,7 @@ function findCardNear(rgba, Hg, gk, gr) {
 // Plano B quando findCardNear não acha (cartas encostadas, borda fraca, passo em mm errado): compara a vista de
 // cima atual com a do cadastro (casa vazia). O que mudou e tem tamanho de carta é a carta; a direção do lado
 // longo diz ATK/DEF. Tolerante a tamanho (só a direção importa aqui).
-function findCardByDiff(rgba, Hg, gk, gr, ref) {
+function findCardByDiff(rgba, Hg, gk, gr, ref, tol = 1) {
   const ppm = 2, R = rectify(rgba, Hg, gk, gr, 1.1, 0.8, ppm);
   const d = new cv.Mat(), g = new cv.Mat(), bw = new cv.Mat();
   cv.absdiff(R.img, ref, d); R.img.delete();
@@ -897,7 +897,7 @@ function findCardByDiff(rgba, Hg, gk, gr, ref) {
       const m = cv.moments(c), rr = cv.minAreaRect(c);
       const l = Math.max(rr.size.width, rr.size.height) / ppm, s = Math.min(rr.size.width, rr.size.height) / ppm;
       const x = m.m10 / m.m00, y = m.m01 / m.m00, d = Math.hypot(x - R.W / 2, y - R.H / 2) / ppm;
-      if (s > 42 && s < 72 && l > 62 && l < 105 && l / s > 1.15 && l / s < 2.1 && d < 45 && (!best || d < best.d))
+      if (s > 42 && s < 72 * tol && l > 62 && l < 105 * tol && l / s > 1.15 / tol && l / s < 2.1 && d < 45 * tol && (!best || d < best.d))
         best = { d, x, y, th: 0.5 * Math.atan2(2 * m.mu11, m.mu20 - m.mu02), s, l };
     }
     c.delete();

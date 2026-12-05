@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.20";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.21";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -212,7 +212,7 @@ export async function summon(key, modelId, position) {
   for (const c of gltf.animations) slot.actions[c.name] = slot.mixer.clipAction(c);
   slot.baseScale = fitScale(gltf, obj, slot.mixer, slot.actions, modelId) * sizeOf(modelId);
   obj.scale.setScalar(slot.baseScale * sizeFactor);
-  slot.defShift = gltf.userData.defShift || null; slot.defK = slot.position === "DEF" ? 1 : 0; placeObj(slot);
+  slot.defShift = gltf.userData.defShift || null; slot.defYaw = gltf.userData.defYaw || null; slot.defK = slot.position === "DEF" ? 1 : 0; placeObj(slot);
   slot.mixer.addEventListener("finished", (e) => {
     const n = e.action.getClip().name;
     if (n === "Destroy") { slot.root.removeFromParent(); if (live[key] === slot) delete live[key]; return; }
@@ -231,28 +231,20 @@ const LOOPS = new Set(["Idle", "Defense_Idle"]);
 function hasDefense(slot) { return !!(slot.actions && slot.actions.Defense); }
 function restName(slot) { return slot.position === "DEF" && slot.actions.Defense_Idle ? "Defense_Idle" : "Idle"; }
 function rest(slot, fade) { play(slot, restName(slot), fade); }
-// Defesa = carta deitada: o monstro também fica de LADO (90°), com ou sem a animação Defense (antes só sem ela, e a
-// guarda de frente para o jogador parecia "em pé").
-// O monstro olha para onde está o TOPO da carta. ATK: para o oponente (−Z). DEF: o topo da carta deitada pode estar para a
-// esquerda (padrão antigo, 3π/2) ou para a direita; o visor mede de que lado está (setFacing) e o monstro vira para lá.
-const facing = {};
-function faceFor(slot) {
-  const d = slot.position === "DEF" ? facing[slot.key] : null;
-  slot.root.rotation.y = d ? Math.atan2(d[0], d[1]) : Math.PI + (slot.position === "DEF" ? Math.PI / 2 : 0);
-}
-/** Direção do topo da carta deitada em mm no campo (X = sua direita, Z = para você), ou null = desconhecida (padrão: esquerda). */
-export function setFacing(key, dir) {
-  const n = dir && Math.hypot(dir[0], dir[1]);
-  if (n > 1e-6) facing[key] = [dir[0] / n, dir[1] / n]; else delete facing[key];
-  const sl = live[key]; if (sl && sl.obj) faceFor(sl);
-}
+// Ataque e defesa: o monstro olha para o campo do oponente (−Z). A defesa é só o clipe Defense; girar o corpo 90° (ou para o
+// topo da carta deitada) deixava o monstro de lado. A orientação própria de cada .glb fica no obj (dentro do root).
+function faceFor(slot) { slot.root.rotation.y = Math.PI; }
 // Em defesa alguns modelos saem do centro (medido nos .glb: Abyss Shark 31% do pé, Big Jaws 25%, Cristal Shark e Xyz Remora
 // 15%; Defense_Idle vs Idle). O deslocamento medido é desfeito aos poucos (0,9 s ≈ duração do clipe Defense: 0,79–1,0 s).
 const DEF_RAMP_S = 0.9;
 function placeObj(slot) {
   if (!slot.obj) return;
-  const sh = slot.defShift, k = slot.defK || 0, sc = slot.baseScale * sizeFactor;
-  slot.obj.position.set(sh ? -sh[0] * sc * k : 0, 0, sh ? -sh[1] * sc * k : 0);
+  const sh = slot.defShift, k = slot.defK || 0, sc = slot.baseScale * sizeFactor, dw = slot.defYaw;
+  if (!dw) { slot.obj.rotation.y = 0; slot.obj.position.set(sh ? -sh[0] * sc * k : 0, 0, sh ? -sh[1] * sc * k : 0); return; }
+  // desfaz o giro da guarda e põe o centro girado da guarda (cd) onde fica o centro do Idle (ci): pos = k·(ci − R·cd)
+  const th = -dw.dy * k, c = Math.cos(th), s = Math.sin(th), [cx, cz] = dw.cd;
+  slot.obj.rotation.y = th;
+  slot.obj.position.set(k * (dw.ci[0] - (c * cx + s * cz)) * sc, 0, k * (dw.ci[1] - (-s * cx + c * cz)) * sc);
 }
 /** Rastreio perdido: monstros esmaecidos (a pose mostrada é velha) em vez de parados no lugar errado como se valessem. */
 export function setDim(on) { if (canvas) canvas.style.opacity = on ? "0.25" : "1"; }
@@ -346,13 +338,36 @@ function fitScale(gltf, obj, mixer, actions, id) {
       for (let i = 0; i < 6; i++) { mixer.setTime((dd * i) / 6); obj.updateMatrixWorld(true); tmp.setFromObject(obj, true); tmp.getCenter(c); sx += c.x; sz += c.z; }
       act.stop(); mixer.setTime(0); return [sx / 6, sz / 6];
     };
-    if (actions.Idle && actions.Defense_Idle) { const ci = cen(actions.Idle), cd = cen(actions.Defense_Idle); gltf.userData.defShift = [cd[0] - ci[0], cd[1] - ci[1]]; }
+    // Giro do corpo na guarda: em alguns .glb o Defense_Idle gira o nó raiz em torno da vertical (medido: Abyss Shark 65°,
+    // Big Jaws 40°; os outros ≈ 0°) e o monstro ficava meio de lado. Média de 6 momentos da rotação relativa Defense_Idle × Idle
+    // do nó animado mais alto, projetada no eixo vertical; desfeita no obj (o .glb não muda). Se o clipe também tomba o corpo
+    // (> 30°, Buzzsaw Shark 70°) o giro vertical não é bem definido: não compensa.
+    const tops = new Set(); for (const c of [actions.Idle, actions.Defense_Idle]) if (c) for (const tr of c.getClip().tracks) tops.add(tr.name.split(".")[0]);
+    let rootNode = null, rootDepth = 1e9;
+    for (const nm of tops) { const o = obj.getObjectByName(nm); if (!o) continue; let dpt = 0; for (let p = o.parent; p && p !== obj; p = p.parent) dpt++; if (dpt < rootDepth) { rootDepth = dpt; rootNode = o; } }
+    const rotAt = (act) => { const out = [], dd = act.getClip().duration || 1; act.reset().play();
+      for (let i = 0; i < 6; i++) { mixer.setTime((dd * i) / 6); obj.updateMatrixWorld(true); out.push(new THREE.Matrix4().extractRotation(rootNode.matrixWorld)); }
+      act.stop(); mixer.setTime(0); return out; };
+    if (actions.Idle && actions.Defense_Idle) {
+      const ci = cen(actions.Idle), cd = cen(actions.Defense_Idle); gltf.userData.defShift = [cd[0] - ci[0], cd[1] - ci[1]];
+      if (rootNode) {
+        const rd = rotAt(actions.Defense_Idle), ri = rotAt(actions.Idle); let sx = 0, sz = 0, tilt = 0;
+        for (let i = 0; i < 6; i++) {
+          const D = rd[i].clone().multiply(ri[i].clone().transpose()).elements;      // coluna-maior: D[r + 4c]
+          const y = Math.atan2(D[8] - D[2], D[0] + D[10]); sx += Math.sin(y); sz += Math.cos(y);
+          tilt = Math.max(tilt, Math.acos(Math.max(-1, Math.min(1, D[5]))));
+        }
+        const dy = Math.atan2(sx, sz);
+        if (Math.abs(dy) > (10 * Math.PI) / 180 && tilt < (30 * Math.PI) / 180) gltf.userData.defYaw = { dy, ci, cd };
+      }
+    }
   } else { obj.updateMatrixWorld(true); box.setFromObject(obj, true); }
   if (parent) parent.add(obj);
   const size = box.getSize(new THREE.Vector3());
   const foot = Math.max(size.x, size.z, 1e-3), hgt = Math.max(size.y, 1e-3);
   const s = Math.min((CARD_L_M * BASE_FOOT) / foot, MAX_H_M / hgt);
   if (gltf.userData.defShift) console.log(`defesa de ${id}: centro desloca ${(gltf.userData.defShift[0] * s * 100).toFixed(1)} × ${(gltf.userData.defShift[1] * s * 100).toFixed(1)} cm`);
+  if (gltf.userData.defYaw) console.log(`defesa de ${id}: corpo gira ${(gltf.userData.defYaw.dy * 180 / Math.PI).toFixed(0)}° (compensado)`);
   console.log(`tamanho de ${id}: ${(size.x * s * 100).toFixed(1)} × ${(size.y * s * 100).toFixed(1)} × ${(size.z * s * 100).toFixed(1)} cm (animado)`);
   gltf.userData.fitScale = s;
   return s;
@@ -361,7 +376,7 @@ function fitScale(gltf, obj, mixer, actions, id) {
 /** Ajuste de tamanho pelo jogador (1 = padrão). Aplica nos monstros já em campo. */
 export function setSize(f) {
   sizeFactor = Math.min(3, Math.max(0.3, f));
-  for (const sl of Object.values(live)) if (sl.obj) { sl.obj.scale.setScalar(sl.baseScale * sizeFactor); placeObj(sl); }
+  for (const sl of Object.values(live)) if (sl.obj) { if (sl.modelId === id) { sl.defShift = gltf.userData.defShift || null; sl.defYaw = gltf.userData.defYaw || null; } sl.obj.scale.setScalar(sl.baseScale * sizeFactor); placeObj(sl); }
   return sizeFactor;
 }
 export function getSize() { return sizeFactor; }
@@ -369,7 +384,7 @@ export function getSize() { return sizeFactor; }
 function animate(d) {
   for (const s of Object.values(live)) {
     if (s.mixer) s.mixer.update(d);
-    if (s.obj && s.defShift) { const tg = s.position === "DEF" ? 1 : 0, k = s.defK || 0; if (k !== tg) { s.defK = k + Math.max(-d / DEF_RAMP_S, Math.min(d / DEF_RAMP_S, tg - k)); placeObj(s); } }
+    if (s.obj && (s.defShift || s.defYaw)) { const tg = s.position === "DEF" ? 1 : 0, k = s.defK || 0; if (k !== tg) { s.defK = k + Math.max(-d / DEF_RAMP_S, Math.min(d / DEF_RAMP_S, tg - k)); placeObj(s); } }
     if (s.halo) s.halo.rotation.z += d * 0.8;
   }
 }
@@ -407,4 +422,18 @@ export function setGridXR(zones, pxM, pzM) { grid = { zones, pxM, pzM }; board.v
 export function setBoardMatrix(m) { board.matrix.fromArray(m); board.matrixWorldNeedsUpdate = true; }
 
 /** Diagnóstico/testes: estado do monstro da zona (rotação em Y, posição, animação). */
-export function slotInfo(key) { const s = live[key]; return s ? { objPos: s.obj ? [s.obj.position.x, s.obj.position.z] : null, defK: s.defK, rotY: s.root.rotation.y, position: s.position, clip: s.active ? s.active.getClip().name : null, dying: !!s.dying } : null; }
+// Rotação (3×3, coluna-maior) do nó animado mais alto e centro da caixa, no referencial do campo: teste/diagnóstico da guarda.
+function bodyPose(s) {
+  if (!s.obj || !s.root.parent || !s.actions) return null;
+  let rn = null, best = 1e9;
+  for (const c of Object.values(s.actions)) for (const tr of c.getClip().tracks) { const o = s.obj.getObjectByName(tr.name.split(".")[0]); if (!o) continue; let d = 0; for (let p = o.parent; p && p !== s.obj; p = p.parent) d++; if (d < best) { best = d; rn = o; } }
+  if (!rn) return null;
+  s.obj.updateMatrixWorld(true);
+  // matriz do nó relativa ao slot, só com as matrizes locais (não depende da pose da câmera nem do tabuleiro)
+  const rel = (o) => { const m = o.matrix.clone(); for (let p = o.parent; p && p !== s.root; p = p.parent) m.premultiply(p.matrix); return m; };
+  const m = new THREE.Matrix4().extractRotation(rel(rn)).elements;
+  const b = new THREE.Box3(); b.setFromObject(s.obj, true);                   // centro da caixa animada, ainda no mundo
+  const inv = new THREE.Matrix4().copy(s.root.matrixWorld).invert(), c = b.getCenter(new THREE.Vector3()).applyMatrix4(inv);
+  return { R: [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]], cx: c.x, cz: c.z };
+}
+export function slotInfo(key) { const s = live[key]; return s ? { body: bodyPose(s), objRotY: s.obj ? s.obj.rotation.y : null, defYaw: s.defYaw ? s.defYaw.dy : null, objPos: s.obj ? [s.obj.position.x, s.obj.position.z] : null, defK: s.defK, rotY: s.root.rotation.y, position: s.position, clip: s.active ? s.active.getClip().name : null, dying: !!s.dying } : null; }
