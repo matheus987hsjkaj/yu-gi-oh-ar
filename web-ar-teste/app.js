@@ -318,7 +318,7 @@ $("btn-rec").addEventListener("click", () => {
   $("btn-rec").textContent = "Gravando… mexa como no jogo";
   setTimeout(() => {
     Diag.on = false; const gyro = Gyro.record(false);
-    const data = { v: document.title, ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], fov: applyFov(), pitch: PITCH_MM, reg: Diag.reg, frames: Diag.frames, ids: Diag.ids, events: Diag.events, perf: perfSummary(), ar3d: window.AR3D && AR3D.timeline ? AR3D.timeline() : null, gyro, gyroVariant: Gyro.variant(), why: Gyro.why(), sync: SyncView.dump(), native: (() => { try { return NativeCam.has() ? NativeCam.info() : null; } catch (e) { return null; } })() };
+    const data = { v: document.title, ua: navigator.userAgent, video: [video.videoWidth, video.videoHeight], fov: applyFov(), pitch: PITCH_MM, reg: Diag.reg, frames: Diag.frames, ids: Diag.ids, events: Diag.events, perf: perfSummary(), ar3d: window.AR3D && AR3D.timeline ? AR3D.timeline() : null, gyro, gyroVariant: Gyro.variant(), why: Gyro.why(), sync: SyncView.dump(), fast: fastInfo(), native: (() => { try { return NativeCam.has() ? NativeCam.info() : null; } catch (e) { return null; } })() };
     const d = new Date(), name = `diagnostico-${d.getHours()}h${String(d.getMinutes()).padStart(2, "0")}.json`;
     // no app Android (WebView) o download por link não funciona: o app salva em Downloads
     if (window.YgoApp && YgoApp.saveText) { const ok = YgoApp.saveText(name, JSON.stringify(data)); setStatus(ok ? `Diagnóstico salvo em Downloads/${name}` : "Falha ao salvar o diagnóstico.", ok ? "ok" : "bad"); }
@@ -346,16 +346,55 @@ let smoothPts = null;
 // Quadro mostrado na tela: o requestVideoFrameCallback diz quando cada quadro foi capturado. A grade e os monstros
 // usam a orientação do giroscópio NESSE instante (não "agora"), senão andariam na frente do vídeo.
 const LAT_MS = parseFloat(new URLSearchParams(location.search).get("lat") || "60");   // sem captureTime: atraso estimado
-let shownT = 0;
+let shownT = 0, rvfcAt = 0;
 function watchVideoFrames() {
   if (!video.requestVideoFrameCallback) return;
-  const cb = (now, md) => { shownT = md.captureTime || (md.expectedDisplayTime || now) - LAT_MS; SyncView.pushFrame(shownT); video.requestVideoFrameCallback(cb); };
+  const cb = (now, md) => {
+    // câmera do app: o horário de captura vem junto do JPEG (o stream de canvas não tem captureTime)
+    shownT = md.captureTime || NativeCam.captureT() || (md.expectedDisplayTime || now) - LAT_MS;
+    // os dois rastreadores copiam o quadro AQUI, na mesma tarefa: o horário shownT é mesmo o do quadro copiado (pedido pelo
+    // ciclo de desenho podia pegar o quadro seguinte com o horário do anterior)
+    rvfcAt = now; SyncView.pushFrame(shownT); pumpFast(shownT); if (reg && cvReady) pumpVision(performance.now()); video.requestVideoFrameCallback(cb);
+  };
   video.requestVideoFrameCallback(cb);
 }
 const frameT = () => shownT || performance.now() - LAT_MS;
 
+// ---------- rastreador rápido (fast-track.js) ----------
+// Uma pose por quadro do vídeo, poucos ms depois dele: movimento quadro a quadro somado à última pose completa da visão.
+// "?rapido=0" desliga (comparar no aparelho). Se o worker falhar, o app segue só com a visão completa, como antes.
+const FAST_W = PROC_W / 2, FAST_ON = !/[?&]rapido=0/.test(location.search);
+let fastReady = false, fastBusy = 0, fusedAt = 0;
+const fastSt = { n: 0, ok: 0, skipped: 0, lat: [], ms: [] };
+const fast = FAST_ON ? new Worker("fast-track.js?v=1.42") : null;
+if (fast) {
+  fast.onmessage = (e) => {
+    const m = e.data;
+    if (m.type === "init") { fastReady = true; return; }
+    if (m.type !== "pose") return;
+    fastBusy = 0; fastSt.n++;
+    if (m.error) console.warn("rastreador rápido:", m.error);
+    if (m.ms != null) { fastSt.ms.push(m.ms); if (fastSt.ms.length > 120) fastSt.ms.shift(); }
+    if (!m.H || !reg || !regSent || fixedCam || trackLost) return;
+    fusedAt = performance.now(); fastSt.ok++; fastSt.lat.push(performance.now() - m.tf); if (fastSt.lat.length > 120) fastSt.lat.shift();
+    SyncView.pushPose(m.tf, m.H);
+    if (!visPose || m.tf > visPose.q) visPose = { H: m.H, q: m.tf };     // modo ao vivo (desenho síncrono desligado)
+  };
+  fast.onerror = (e) => { fastReady = false; console.error("rastreador rápido", e.message); };
+}
+async function pumpFast(tf) {
+  if (!fast || !fastReady || !reg || !regSent || fixedCam || !video.videoWidth) return;
+  if (fastBusy && performance.now() - fastBusy < 1000) { fastSt.skipped++; return; }   // um quadro por vez: sem fila
+  fastBusy = performance.now();
+  let bmp;
+  try { bmp = await createImageBitmap(video, { resizeWidth: FAST_W, resizeHeight: Math.round((FAST_W * video.videoHeight) / video.videoWidth), resizeQuality: "medium" }); } catch (e) { fastBusy = 0; return; }
+  fast.postMessage({ type: "frame", tf, bmp }, [bmp]);
+}
+const fastInfo = () => ({ on: FAST_ON, ready: fastReady, quadros: fastSt.n, comPose: fastSt.ok, pulados: fastSt.skipped,
+  latP50: Math.round(pctl(fastSt.lat, 0.5)), latP90: Math.round(pctl(fastSt.lat, 0.9)), msP50: Math.round(pctl(fastSt.ms, 0.5)), msP90: Math.round(pctl(fastSt.ms, 0.9)) });
+
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.41");
+const vision = new Worker("vision-worker.js?v=1.42");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -364,7 +403,11 @@ vision.onmessage = (e) => {
   if (m.type === "init") { visionReady = true; if (!m.hasIndex) console.warn("visão: sem índice de cartas"); updateButtons(); }
   else if (m.type === "register" && !m.error) { regSent = true; scanInitialCards(); }
   else if (m.type === "scanInit" && !m.error) onInitialCards(m);
-  else if (m.type === "pose") { if (reg && regSent) SyncView.pushPose(m.tf, m.H); }
+  else if (m.type === "pose") { if (reg && regSent) {
+    // com o rastreador rápido entregando, a pose completa (150–200 ms velha) só reancora; sozinha, entra na tela como antes
+    if (!(performance.now() - fusedAt < 400)) SyncView.pushPose(m.tf, m.H);
+    if (fast) fast.postMessage({ type: "full", tf: m.tf, H: m.H });
+  } }
   else if (m.type === "frame") { visionBusy = false; if (!m.error) onVision(m); }
   else if (m.type === "identify") onIdentified(m);
   else if (m.type === "idPrep") onIdPrep(m);
@@ -374,7 +417,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.41&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.42&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -402,6 +445,7 @@ function sendRegistration(m, r) {
     for (const [k, z] of Object.entries(r.zones)) plain.zones[k] = { k: z.k, rr: z.rr, quad: z.quad, center: z.center, extra: !!z.extra };
     try { Diag.reg = { jpg: diagJpeg(bmp, bmp.width, bmp.height), reg: plain, t: performance.now() }; } catch (e) { /* só diagnóstico */ }
     vision.postMessage({ type: "register", bmp, reg: plain, pitch: PITCH_MM, hfov: applyFov() }, [bmp]);
+    if (fast) { fastBusy = 0; fast.postMessage({ type: "reset", H: [1, 0, 0, 0, 1, 0, 0, 0, 1], field: [plain.zones.FIELD.quad[0], plain.zones.GY.quad[1], plain.zones.MAIN_DECK.quad[2], plain.zones.EXTRA_DECK.quad[3]] }); }
     vision.postMessage({ type: "fixedCam", on: fixedCam });
   });
 }
@@ -477,7 +521,7 @@ function onVision(m) {
     Gyro.calibrate(lastVis.t, tf, lastVis.H, m.H, ref, proc.width, proc.height, applyFov());
   }
   lastVis = { H: m.H, t: tf };
-  visPose = { H: m.H, q: tf };
+  if (!visPose || tf >= visPose.q || m.held) visPose = { H: m.H, q: tf };
   lastHg = m.Hg;
   readZones = zonesFor(m.H);
   if (m.rejected) return;
@@ -611,10 +655,11 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.41")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.42")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
+const idSentAt = {};                // seq -> horário do pedido (tempo total de cada identificação no diagnóstico)
 async function identifyZone(k) {
   if (!track[k].state || !video.videoWidth) return;
   let bmp;
@@ -622,6 +667,7 @@ async function identifyZone(k) {
   if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "identificar", k });
   const pile = !!(idState[k] && (idState[k].tries >= 1 || idState[k].reid)), dbg = Diag.on && Diag.crops < 14;
   const seq = ++idSeq; idState[k] && (idState[k].sentAt = performance.now());
+  idSentAt[seq] = performance.now();
   if (!idReady) { vision.postMessage({ type: "identify", k, bmp, pile, dbg, seq }, [bmp]); return; }
   if (idBmp[k]) idBmp[k].close();
   idBmp[k] = bmp;
@@ -631,7 +677,8 @@ async function identifyZone(k) {
   setTimeout(() => { const i = prepQ.indexOf(req); if (i >= 0) { prepQ.splice(i, 1); vision.postMessage({ type: "idPrep", ...req }); } }, 500);
 }
 function onIdentified(m) {
-  if (Diag.on) { Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found, near: m.near, thumb: m.thumb, topScores: m.topScores, crop: m.dbg || undefined }); if (m.dbg) Diag.crops++; }
+  const totalMs = m.seq != null && idSentAt[m.seq] ? Math.round(performance.now() - idSentAt[m.seq]) : null; delete idSentAt[m.seq];
+  if (Diag.on) { Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ms: { total: totalMs, ...(m.ms || {}) }, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found, near: m.near, thumb: m.thumb, topScores: m.topScores, crop: m.dbg || undefined }); if (m.dbg) Diag.crops++; }
   const k = m.k, st = track[k] && track[k].state;
   if (!st) return;                                             // a carta saiu enquanto identificava
   if (m.seq != null && m.seq < (track[k].gen || 0)) return;    // pedido anterior à última mudança desta casa (outra carta)
@@ -829,7 +876,7 @@ function loop(t) {
     ctx.strokeStyle = "rgba(61,220,132,0.9)"; ctx.beginPath(); o.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.stroke();
   }
   if (!reg || !cvReady) return;
-  pumpVision(t);
+  if (performance.now() - rvfcAt > 150) pumpVision(t);          // sem requestVideoFrameCallback (ou parado)
   updateShownPose();
   const vm = viewMap();
   for (const [k, z] of Object.entries(curZones)) {

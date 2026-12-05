@@ -28,7 +28,7 @@ var SyncView = (function () {
   const MODE_ORDER = ["equilibrado", "rapido", "estavel"];
   let video = null, canvas = null, g = null, enabled = false, wanted = false, mode = "equilibrado";
   let ring = [], poses = [], pending = false, D = D_INIT, Td = 0, shown = null, lastArrive = 0, seq = 0;
-  let lat = [], itv = [], horizons = [], plog = [], seenSeq = 0, lastOut = null, corr = null, lastStepT = 0;
+  let lat = [], itv = [], horizons = [], plog = [], seenSeq = 0, corr = null, lastStepT = 0, before = null;
   const stats = { pushed: 0, shownFrames: 0, capped: 0 };
 
   function init(videoEl) {
@@ -38,7 +38,7 @@ var SyncView = (function () {
     video.insertAdjacentElement("afterend", canvas); g = canvas.getContext("2d");
   }
   const clearRing = () => { for (const f of ring) f.bmp.close(); ring = []; shown = null; };
-  function reset() { clearRing(); poses = []; lat = []; itv = []; horizons = []; Td = 0; lastArrive = 0; lastOut = null; corr = null; apply(false); }
+  function reset() { clearRing(); poses = []; lat = []; itv = []; horizons = []; Td = 0; lastArrive = 0; corr = null; before = null; apply(false); }
   function apply(on) { if (!canvas) return; canvas.hidden = !on; video.style.visibility = on ? "hidden" : ""; }
   const pct = (a, p) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 
@@ -68,6 +68,7 @@ var SyncView = (function () {
   function pushPose(tf, H) {
     const now = performance.now(), prev = poses.length ? poses[poses.length - 1] : null;
     if (prev && tf <= prev.t) return;
+    if (!before) before = poses.slice();                           // poses que a tela já usava (para a suavização)
     poses.push({ t: tf, H }); if (poses.length > 40) poses.shift(); seq++;
     lat.push(now - tf); if (lat.length > 40) lat.shift();
     if (prev) { itv.push(tf - prev.t); if (itv.length > 40) itv.shift(); }
@@ -106,27 +107,39 @@ var SyncView = (function () {
 
   /** Pontos de referência na pose do horário t: interpola entre as duas leituras que cercam t; depois da última,
    *  extrapola pela velocidade das duas últimas (ganho do modo). apH(H, p) aplica uma homografia a um ponto. */
-  function points(t, ref, apH) {
-    const M = MODES[mode], n = poses.length;
-    let i = n - 1; while (i > 0 && poses[i].t > t) i--;
-    const A = poses[i], B = poses[i + 1], pa = ref.map((p) => apH(A.H, p));
-    let raw;
+  function rawAt(list, t, ref, apH) {
+    const M = MODES[mode], n = list.length;
+    let i = n - 1; while (i > 0 && list[i].t > t) i--;
+    const A = list[i], B = list[i + 1], pa = ref.map((p) => apH(A.H, p));
     if (B && t <= B.t) {
       const a = Math.min(1, Math.max(0, (t - A.t) / (B.t - A.t))), pb = ref.map((p) => apH(B.H, p));
-      raw = pa.map((p, k) => [p[0] + a * (pb[k][0] - p[0]), p[1] + a * (pb[k][1] - p[1])]);
-    } else if (M.gain > 0 && i > 0 && A.t - poses[i - 1].t <= 800) {
-      const Pv = poses[i - 1], pp = ref.map((p) => apH(Pv.H, p)), dtp = A.t - Pv.t, h = Math.max(0, t - A.t);
-      raw = pa.map((p, k) => [p[0] + M.gain * ((p[0] - pp[k][0]) / dtp) * h, p[1] + M.gain * ((p[1] - pp[k][1]) / dtp) * h]);
-    } else raw = pa;
-    // chegou pose nova: a diferença entre o que já estava na tela e a pose nova some em ~TAU ms
+      return pa.map((p, k) => [p[0] + a * (pb[k][0] - p[0]), p[1] + a * (pb[k][1] - p[1])]);
+    }
+    if (M.gain > 0 && i > 0 && A.t - list[i - 1].t <= 800) {
+      const Pv = list[i - 1], pp = ref.map((p) => apH(Pv.H, p)), dtp = A.t - Pv.t, h = Math.max(0, t - A.t);
+      return pa.map((p, k) => [p[0] + M.gain * ((p[0] - pp[k][0]) / dtp) * h, p[1] + M.gain * ((p[1] - pp[k][1]) / dtp) * h]);
+    }
+    return pa;
+  }
+  function points(t, ref, apH) {
+    const raw = rawAt(poses, t, ref, apH);
+    // chegou pose nova: a diferença entre o que as poses ANTIGAS diziam para ESTE quadro e o que as novas dizem some em ~TAU ms.
+    // (Até a v1.41 comparava com o ponto mostrado no quadro anterior, o que somava o movimento real à correção: com uma pose por
+    // quadro — rastreador rápido — a grade andaria sempre ~TAU atrás da imagem.)
     const now = performance.now(), dtf = lastStepT ? Math.min(100, now - lastStepT) : 16; lastStepT = now;
-    if (seq !== seenSeq) { seenSeq = seq; if (lastOut && mode !== "estavel") corr = lastOut.map((p, k) => [p[0] - raw[k][0], p[1] - raw[k][1]]); }
     if (corr) {
       const f = Math.exp(-dtf / TAU); corr = corr.map((c) => [c[0] * f, c[1] * f]);
       if (corr.every((c) => Math.abs(c[0]) < 0.05 && Math.abs(c[1]) < 0.05)) corr = null;
     }
-    const out = corr ? raw.map((p, k) => [p[0] + corr[k][0], p[1] + corr[k][1]]) : raw;
-    lastOut = out; return out;
+    if (seq !== seenSeq) {
+      seenSeq = seq;
+      if (before && before.length && mode !== "estavel") {
+        const old = rawAt(before, t, ref, apH);
+        corr = old.map((p, k) => [p[0] + (corr ? corr[k][0] : 0) - raw[k][0], p[1] + (corr ? corr[k][1] : 0) - raw[k][1]]);
+      }
+      before = null;
+    }
+    return corr ? raw.map((p, k) => [p[0] + corr[k][0], p[1] + corr[k][1]]) : raw;
   }
 
   const info = () => ({ mode, D: Math.round(D), ring: ring.length, poses: poses.length, ...stats,

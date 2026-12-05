@@ -486,17 +486,18 @@ function findCardAt(k, fast, forPos) {
 //  - idPrep (este worker, rápido): acha a carta na casa e congela a pose do momento;
 //  - identifyRun (2º worker "id", mesmo arquivo): compara a arte. O rastreio continua enquanto isso.
 function idPrep(msg) {
-  const k = msg.k, f0 = findCardAt(k), found = f0 && f0.own ? f0 : null, z = reg.zones[k];
+  const tPrep0 = performance.now(), k = msg.k, f0 = findCardAt(k), found = f0 && f0.own ? f0 : null, z = reg.zones[k];
   let c0 = null;
   if (msg.pile && /^(MONSTER_|EXTRA_MZ_)/.test(k)) {
     c0 = found && { gk: found.gk, gr: found.gr, th: found.th };
     if (!c0 && refTop[k]) try { const d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], /^EXTRA_MZ_/.test(k) ? EXTRA_SIZE_TOL : 1); if (d && Math.hypot((d.gk - z.k) * PITCH_MM[0], (d.gr - z.rr) * PITCH_MM[1]) < 40) c0 = { gk: d.gk, gr: d.gr, th: d.th }; } catch (e) { console.error(e); }
     if (!c0) c0 = { gk: z.k, gr: z.rr, th: 0 };
   }
-  return { k, zone: [z.k, z.rr], Hg: lastHg.slice(), loW: lastLo.cols, pitch: PITCH_MM.slice(), f0, found, c0, pile: !!msg.pile, dbg: !!msg.dbg,
+  return { k, prepMs: Math.round(performance.now() - tPrep0), zone: [z.k, z.rr], Hg: lastHg.slice(), loW: lastLo.cols, pitch: PITCH_MM.slice(), f0, found, c0, pile: !!msg.pile, dbg: !!msg.dbg,
     zoneQuad: zonesFor(mul3(lastHg, inv3(reg.H)))[k].quad };
 }
 function identifyRun(job, hi) {
+  const tRun0 = performance.now();
   let topScores = null;
   const k = job.k, f0 = job.f0, found = job.found, lastHg = job.Hg, s = hi.cols / job.loW;
   setPitchMM(job.pitch);
@@ -592,7 +593,7 @@ function identifyRun(job, hi) {
   const foundOut = byThumb ? { ...byThumb.card, pile: true } : pile || found;
   const byCard = !!foundOut && (byThumb ? byThumb.sure : goodArt(r) || good(r));
   const ok = byCard || (!byThumb && good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
-  return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
+  return { k, ms: { prep: job.prepMs, run: Math.round(performance.now() - tRun0) }, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
     found: foundOut ? { gk: foundOut.gk, gr: foundOut.gr, def: foundOut.def, pile: !!pile, ambiguous: !pile && !byThumb && !!foundOut.ambiguous } : null, topDir, topScores, thumb: thumbC,
     near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg };
 }

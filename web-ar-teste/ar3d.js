@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.41";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.42";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -181,6 +181,7 @@ export function updatePose(Hg) {
       const sl = live[key]; if (sl) sl.root.position.set(hit.x, 0, hit.z);
     }
   }
+  if (poseMoved(Hg)) { poseDrawAt = performance.now(); if (poseDrawAt - tickLast > FRAME_MIN_MS * 0.8) draw3d(poseDrawAt); }
   return { dist: norm(t) };
 }
 
@@ -392,10 +393,24 @@ function animate(d) {
 let tickLast = 0;
 const FRAME_MIN_MS = 30;      // 3D a ~30/s: a imagem da câmera chega a ≤ 15/s; desenhar a 60/s só esquentava o aparelho
 function tick(t) {
-  if (t - tickLast < FRAME_MIN_MS) return;
-  tickLast = t;
+  // com a pose redesenhando junto da imagem, o ciclo próprio só preenche os intervalos longos (não desenha em dobro)
+  if (t - tickLast < (t - poseDrawAt < 100 ? 1.5 * FRAME_MIN_MS : FRAME_MIN_MS)) return;
+  draw3d(t);
+}
+let poseDrawAt = -1e9;
+function draw3d(t) {
+  tickLast = t; draws++;
   animate(clock.getDelta());
   if (grid) renderer.render(scene, camera);
+}
+// A pose mudou (quadro novo na tela): desenha o 3D já, junto da imagem, em vez de esperar o próximo ciclo de 30/s.
+const lastPose = new Float64Array(9);
+let draws = 0;
+export function drawCount() { return draws; }
+function poseMoved(Hg) {
+  const moved = Hg.some((v, i) => Math.abs(v / Hg[8] - lastPose[i]) > (i === 2 || i === 5 ? 0.3 : i > 5 ? 1e-6 : 5e-4));
+  if (moved) Hg.forEach((v, i) => (lastPose[i] = v / Hg[8]));
+  return moved;
 }
 
 // ---------------------------------------------------------------- modo WebXR (Chrome + ARCore)

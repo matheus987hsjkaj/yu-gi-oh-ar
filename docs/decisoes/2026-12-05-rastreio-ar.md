@@ -41,3 +41,9 @@ Referências: developers.google.com/ar/devices; 8thwall.org/blog/8th-wall-open-s
 - Replay headless (container 2 núcleos, não é o Poco): pose chega 29–30 ms (p50) e 108–116 ms (p90) antes do fim do ciclo; latência p50 total, 4 pares, 245 → 220 ms (oscila ±40 ms entre execuções).
 - VIO (câmera+IMU com timestamps) é o caminho que daria pose na hora do desenho; exige câmera e IMU no mesmo relógio no app (APK) e o giroscópio aqui ainda calibra pior que o limite. Referência: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5469642/
 - captureTime do requestVideoFrameCallback: previsto para getUserMedia/WebRTC, ausente nos demais (https://wicg.github.io/video-rvfc/): na câmera nativa (canvas) o horário do quadro é estimado.
+
+## v1.42 — câmera e pose
+- Medido (14h37/14h38/14h40): imagem atrasada por D = 317/461/496 ms; APK 15 fps (freio de 50 ms), JPEG 23–24 ms, desenho 18–21 ms, idade na saída do sensor 112–119 ms.
+- Mudança: rastreador rápido por quadro + pose completa só reancora; app envia por confirmação.
+- Giroscópio (offline nas mesmas gravações): razão contra "parado" instável entre variantes (0,67 / 1,36 / 1,05): fusão visual-inercial não ligada; exige câmera e IMU no mesmo relógio e calibração estável.
+- VIO/SLAM: ARCore indisponível no Poco; SLAM web sem ganho comprovado. Marcadores: só simulação (0,7–2,4 mm), exigem imprimir; a pose do tapete medida já dá 0,4–0,8 px no mesmo quadro, o problema é tempo.

@@ -4,7 +4,7 @@
  * Fora do app: NativeCam.has() = false e nada aqui roda. */
 "use strict";
 const NativeCam = (() => {
-  let port = null, canvas = null, ctx = null, busy = false, frames = 0, dropped = 0, track = null, decMs = 0, tLast = 0, gapMs = 0;
+  let port = null, canvas = null, ctx = null, busy = false, frames = 0, dropped = 0, track = null, decMs = 0, tLast = 0, gapMs = 0, capT = 0, ageMs = -1;
   const waiters = [];
   const has = () => { try { return !!(window.YgoApp && YgoApp.hasNativeCamera && YgoApp.hasNativeCamera()); } catch (e) { return false; } };
   window.addEventListener("message", (e) => {
@@ -22,22 +22,33 @@ const NativeCam = (() => {
   // principal (16–24 ms medidos no Poco = ~40% dela a 20/s); em 23h29_1 o intervalo entre leituras da visão dobrou (133 → 266 ms)
   // com o worker gastando só ~110 ms. v1.41: padrão 20 de novo (12h59 a 15/s: tela 60 fps, nenhuma tarefa longa, imagem a 14,7 fps = "parece 20 fps").
   // Em 11h02, a 20/s, houve 30 tarefas longas (2,2 s em 19 s): se voltar a travar, ?camfps=15 na URL.
-  const q = /[?&]camfps=(\d+)/.exec(location.search), MAX_FPS = q ? Math.max(5, Math.min(30, +q[1])) : 20, PERIOD = 1000 / MAX_FPS;
+  // v1.42: teto 30. O app 0.6 só manda o próximo quando a página responde "k" (sem fila); até o 0.5 o app mandava ~15/s de
+  // qualquer jeito (limite de 50 ms numa câmera de 33 ms = 1 a cada 2), então o teto de 20 da v1.41 não mudava nada nele.
+  const q = /[?&]camfps=(\d+)/.exec(location.search), MAX_FPS = q ? Math.max(5, Math.min(30, +q[1])) : 30, PERIOD = 1000 / MAX_FPS;
   let nextOk = 0;                                    // ritmo por crédito: 20/s de entrada com teto 15 dá 3 de cada 4 (um intervalo mínimo fixo daria 10/s)
+  const ack = () => { try { port.postMessage("k"); } catch (e) { /* canal fechado */ } };
+  /** Rodapé do app 0.6 depois do JPEG: "YGT1" + idade do quadro em ms (float32), do sensor até o envio. */
+  function splitFrame(d) {
+    const u = d instanceof Uint8Array ? d : new Uint8Array(d), n = u.length;
+    if (n < 12 || u[n - 8] !== 89 || u[n - 7] !== 71 || u[n - 6] !== 84 || u[n - 5] !== 49) return { jpg: u, age: -1 };
+    return { jpg: u.subarray(0, n - 8), age: new DataView(u.buffer, u.byteOffset + n - 4, 4).getFloat32(0, true) };
+  }
   async function onFrame(ev) {
     const tn = performance.now();
-    if (busy || !ctx || tn < nextOk - 5) { dropped++; return; }   // ainda desenhando o anterior ou acima do teto: pula (sem fila, sem atraso acumulado)
+    if (busy || !ctx || tn < nextOk - 5) { dropped++; if (!busy) ack(); return; }   // ainda desenhando o anterior ou acima do teto: pula (sem fila, sem atraso acumulado)
     nextOk = tn - nextOk > PERIOD ? tn + PERIOD : nextOk + PERIOD;
     busy = true;
     const t0 = performance.now();
     try {
-      const bmp = await createImageBitmap(new Blob([toBytes(ev.data)], { type: "image/jpeg" }));
+      const fr = splitFrame(toBytes(ev.data)), cap = fr.age >= 0 && fr.age < 2000 ? tn - fr.age : 0;
+      const bmp = await createImageBitmap(new Blob([fr.jpg], { type: "image/jpeg" }));
       if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
       ctx.drawImage(bmp, 0, 0); bmp.close(); frames++;
+      capT = cap; if (cap) { const a = performance.now() - cap; ageMs = ageMs < 0 ? a : 0.9 * ageMs + 0.1 * a; }
       if (track) track.requestFrame();               // stream manual: 1 quadro de vídeo por JPEG recebido (antes 30/s fixos = duplicatas)
       const t1 = performance.now(); decMs = decMs ? 0.9 * decMs + 0.1 * (t1 - t0) : t1 - t0; if (tLast) gapMs = gapMs ? 0.9 * gapMs + 0.1 * (t1 - tLast) : t1 - tLast; tLast = t1;
     } catch (e) { /* quadro ruim: ignora */ }
-    busy = false;
+    busy = false; ack();
   }
   async function start() {
     canvas = document.createElement("canvas"); canvas.width = 1280; canvas.height = 960; ctx = canvas.getContext("2d");
@@ -52,6 +63,6 @@ const NativeCam = (() => {
     if (!frames) throw new Error("sem quadros (" + YgoApp.cameraStatus() + ")");
     return s;
   }
-  return { has, start, fov: () => YgoApp.cameraFov(), frames: () => frames,
-    info: () => YgoApp.cameraStatus() + ` · página: ${frames} desenhados, ${dropped} pulados, decodificar+desenhar ${decMs.toFixed(1)} ms, intervalo ${gapMs.toFixed(0)} ms, stream ${track ? "manual" : "30 fps"}, teto ${MAX_FPS}/s` };
+  return { has, start, fov: () => YgoApp.cameraFov(), frames: () => frames, captureT: () => capT, _split: splitFrame,
+    info: () => YgoApp.cameraStatus() + (ageMs >= 0 ? ` · sensor→desenho na página ${ageMs.toFixed(0)} ms` : "") + ` · página: ${frames} desenhados, ${dropped} pulados, decodificar+desenhar ${decMs.toFixed(1)} ms, intervalo ${gapMs.toFixed(0)} ms, stream ${track ? "manual" : "30 fps"}, teto ${MAX_FPS}/s` };
 })();
