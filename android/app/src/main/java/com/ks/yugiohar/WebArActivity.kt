@@ -35,6 +35,7 @@ import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebMessagePortCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import org.opencv.android.OpenCVLoader
 import java.io.File
 
 /**
@@ -48,6 +49,7 @@ class WebArActivity : AppCompatActivity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null
     private var pendingPermission: PermissionRequest? = null
     private var camera: NativeCamera? = null
+    private var pose: NativePose? = null
     private var port: WebMessagePortCompat? = null
     private var loadedLens = ""
     private val binary by lazy { WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER) }
@@ -107,12 +109,6 @@ class WebArActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@WebArActivity, MainActivity::class.java)) }
         }
         root.addView(cams, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
-        val nativeAr = Button(this).apply {
-            text = "AR nativo"; isAllCaps = false; alpha = 0.75f
-            setOnClickListener { startActivity(Intent(this@WebArActivity, NativeArActivity::class.java)) }
-        }
-        // abaixo do botão "Câmeras", para não cobrir os botões da página
-        root.addView(nativeAr, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { topMargin = (56 * resources.displayMetrics.density).toInt() })
         setContentView(root)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -121,7 +117,9 @@ class WebArActivity : AppCompatActivity() {
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 1)
-        camera = NativeCamera(this, { canSendFrame() }) { jpeg -> sendFrame(jpeg) }
+        // sem o OpenCV a câmera segue normal e a página usa o próprio rastreio
+        pose = if (OpenCVLoader.initLocal()) NativePose() else null
+        camera = NativeCamera(this, { canSendFrame() }, pose) { jpeg -> sendFrame(jpeg) }
         loadPage()
     }
 
@@ -188,6 +186,8 @@ class WebArActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        camera?.stop()
+        pose?.release()
         web.destroy()
         super.onDestroy()
     }
@@ -229,11 +229,24 @@ class WebArActivity : AppCompatActivity() {
         @JavascriptInterface
         fun startCamera(): String = try { camWanted = true; camera?.start(Lens.get(this@WebArActivity)); "" } catch (e: Exception) { e.toString() }
 
+        /** A página pode usar o rastreio nativo (pose junto de cada quadro). */
+        @JavascriptInterface
+        fun hasNativeTrack(): Boolean = pose != null && binary
+
+        @JavascriptInterface
+        fun trackHold(id: Int) { pose?.hold(id) }
+
+        @JavascriptInterface
+        fun trackStart(id: Int, epoch: Int) { pose?.start(id, epoch) }
+
+        @JavascriptInterface
+        fun trackStop() { pose?.stop() }
+
         @JavascriptInterface
         fun cameraFov(): Double = camera?.fovDeg ?: 68.0
 
         @JavascriptInterface
-        fun cameraStatus(): String = (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (camera?.let { c -> " · JPEG ${"%.0f".format(c.jpegMs)} ms" + (if (c.ageMs >= 0) ", idade do quadro ${"%.0f".format(c.ageMs)} ms" else "") } ?: "") + (if (binary) "" else " (base64)")
+        fun cameraStatus(): String = (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (camera?.let { c -> " · JPEG ${"%.0f".format(c.jpegMs)} ms" + (if (c.ageMs >= 0) ", idade do quadro ${"%.0f".format(c.ageMs)} ms" else "") } ?: "") + (if (binary) "" else " (base64)") + (pose?.let { " · rastreio nativo %.0f ms, %d perdas".format(it.trackMs, it.lost) } ?: " · sem rastreio nativo")
     }
 
     companion object { const val URL = "https://matheus987hsjkaj.github.io/yu-gi-oh-ar/web-ar-teste/" }

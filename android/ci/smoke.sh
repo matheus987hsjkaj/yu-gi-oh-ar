@@ -41,6 +41,6 @@ tap "Gravar 20 s"
 sleep 28; alive "AR nativo depois de gravar"
 adb exec-out screencap -p > tela_nativo.png
 adb shell ls -l /sdcard/Download/
-adb logcat -d -s YGONative | tail -25
+adb logcat -d -s YGONative YGOPose | tail -25
 adb logcat -d > logcat-full.txt
-grep -E "YGOCam|YGONative|FATAL EXCEPTION|AndroidRuntime|chromium.*Uncaught|Console" logcat-full.txt | head -300 > logcat.txt || true
+grep -E "YGOCam|YGOPose|YGONative|FATAL EXCEPTION|AndroidRuntime|chromium.*Uncaught|Console" logcat-full.txt | head -300 > logcat.txt || true

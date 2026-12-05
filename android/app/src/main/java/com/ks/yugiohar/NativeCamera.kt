@@ -29,7 +29,7 @@ import kotlin.math.tan
  * a página desenha num canvas e usa como se fosse a câmera.
  * Ordem de tentativa: o id escolhido e, se falhar, o "0".
  */
-class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean = { true }, private val onJpeg: (ByteArray) -> Unit) {
+class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean = { true }, private val pose: NativePose? = null, private val onJpeg: (ByteArray) -> Unit) {
     private val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
@@ -94,6 +94,9 @@ class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean 
             r.setOnImageAvailableListener({ rd ->
                 val img = rd.acquireLatestImage() ?: return@setOnImageAvailableListener
                 try {
+                    // rastreio nativo: todo quadro da câmera, mesmo os que não vão para a página (uma falha nele não para a câmera)
+                    var posed = false
+                    if (pose != null) try { pose.onFrame(img); posed = true } catch (e: Exception) { Log.e("YGOCam", "rastreio", e) }
                     // v0.6: quem dita o ritmo é a página (canSend). Antes: "no máximo 1 a cada 50 ms" numa câmera de 33 ms = só 15/s.
                     if (canSend()) {
                         val now = System.nanoTime()
@@ -102,7 +105,7 @@ class NativeCamera(private val ctx: Context, private val canSend: () -> Boolean 
                         // idade do quadro no envio (sensor -> agora): vai no rodapé "YGT1" + float32; a página usa como horário de captura
                         var age = -1.0
                         if (realtimeClock) { age = (SystemClock.elapsedRealtimeNanos() - img.timestamp) / 1e6; ageMs = if (ageMs < 0) age else 0.9 * ageMs + 0.1 * age }
-                        onJpeg(withAge(jpeg, age.toFloat()))
+                        onJpeg(withAge(if (posed) jpeg + pose!!.block() else jpeg, age.toFloat()))
                         frames++; rateN++
                         if (now - rateT > 2_000_000_000L) {
                             if (rateT != 0L) { sentPerSec = rateN * 1e9 / (now - rateT); Log.i("YGOCam", "enviados %.1f/s · JPEG %.0f ms · idade %.0f ms".format(sentPerSec, jpegMs, ageMs)) }
