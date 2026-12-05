@@ -8,8 +8,8 @@
  *  - Modo óculos: tela dividida (olho esquerdo/direito) com a câmera e os monstros, para caixas de celular.
  * mat.js e OpenCV.js são scripts globais; este arquivo é módulo.
  */
-import * as AR3D from "./ar3d.js?v=1.30";
-import { modelForPasscode } from "./modelos-config.js?v=1.30";
+import * as AR3D from "./ar3d.js?v=1.31";
+import { modelForPasscode } from "./modelos-config.js?v=1.31";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -383,7 +383,7 @@ window.onOpenCvLoaded = async () => {
   if (cv instanceof Promise) cv = await cv; else if (!cv.Mat) await new Promise((r) => (cv.onRuntimeInitialized = r));
   cvReady = true;
   try { cardIndex = loadCardIndex(await (await fetch("cartas-indice.json")).json()); } catch (e) { console.error(e); }
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.30")).json(); } catch (e) { cardTypes = {}; }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.31")).json(); } catch (e) { cardTypes = {}; }
   $("cv-msg").textContent = cardIndex ? "Visão pronta." : "Visão pronta (sem índice de cartas).";
 };
 if (window.cv && (window.cv.Mat || window.cv instanceof Promise)) window.onOpenCvLoaded();

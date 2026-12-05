@@ -18,8 +18,15 @@ const NativeCam = (() => {
     for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
     return u;
   }
+  // Teto de quadros DECODIFICADOS por segundo (o app manda até 20). Cada quadro custa decodificar + desenhar 1280×960 na thread
+  // principal (16–24 ms medidos no Poco = ~40% dela a 20/s); em 23h29_1 o intervalo entre leituras da visão dobrou (133 → 266 ms)
+  // com o worker gastando só ~110 ms. A visão lê 4–7 quadros/s, então 15/s sobra. Para testar outro valor: ?camfps=NN na URL.
+  const q = /[?&]camfps=(\d+)/.exec(location.search), MAX_FPS = q ? Math.max(5, Math.min(30, +q[1])) : 15, PERIOD = 1000 / MAX_FPS;
+  let nextOk = 0;                                    // ritmo por crédito: 20/s de entrada com teto 15 dá 3 de cada 4 (um intervalo mínimo fixo daria 10/s)
   async function onFrame(ev) {
-    if (busy || !ctx) { dropped++; return; }        // ainda desenhando o anterior: pula (sem fila, sem atraso acumulado)
+    const tn = performance.now();
+    if (busy || !ctx || tn < nextOk - 5) { dropped++; return; }   // ainda desenhando o anterior ou acima do teto: pula (sem fila, sem atraso acumulado)
+    nextOk = tn - nextOk > PERIOD ? tn + PERIOD : nextOk + PERIOD;
     busy = true;
     const t0 = performance.now();
     try {
@@ -45,5 +52,5 @@ const NativeCam = (() => {
     return s;
   }
   return { has, start, fov: () => YgoApp.cameraFov(), frames: () => frames,
-    info: () => YgoApp.cameraStatus() + ` · página: ${frames} desenhados, ${dropped} pulados, decodificar+desenhar ${decMs.toFixed(1)} ms, intervalo ${gapMs.toFixed(0)} ms, stream ${track ? "manual" : "30 fps"}` };
+    info: () => YgoApp.cameraStatus() + ` · página: ${frames} desenhados, ${dropped} pulados, decodificar+desenhar ${decMs.toFixed(1)} ms, intervalo ${gapMs.toFixed(0)} ms, stream ${track ? "manual" : "30 fps"}, teto ${MAX_FPS}/s` };
 })();
