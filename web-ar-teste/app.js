@@ -49,6 +49,7 @@ async function openCamera(deviceId) {
       stream = await NativeCam.start();
       video.srcObject = stream; await video.play();
       camReady = true; nativeFov = NativeCam.fov();
+      showNativeTrack();
       $("lens-box").hidden = true; $("zoom-box").hidden = true; $("cam-pick").hidden = true;
       applyFov();
       setStatus("Câmera do app: " + NativeCam.info(), "ok");
@@ -61,6 +62,38 @@ async function openCamera(deviceId) {
   camReady = true;
   await refreshCameraUI();
 }
+
+// ---------- rastreio nativo (app 0.7+) ----------
+// O app mede a pose em cada quadro da câmera e a manda junto do JPEG. A tela mostra o próprio canvas desse quadro e a grade e os
+// monstros recebem a pose DELE (sem vídeo ao vivo, desenho síncrono, rastreador rápido ou giroscópio). A visão em JS continua
+// lendo as casas e as cartas, com a mesma pose. ?nativo=0 ou o botão do Menu voltam ao rastreio da página.
+let ntrackOn = !/[?&]nativo=0/.test(location.search), nEpoch = 0, grabbedId = 0;
+const ntrack = () => nativeFov > 0 && ntrackOn && NativeCam.canTrack();
+function showNativeTrack() {
+  const b = $("btn-ntrack"), c = NativeCam.canvas();
+  b.hidden = !(nativeFov > 0 && NativeCam.canTrack());
+  b.textContent = "Rastreio nativo: " + (ntrackOn ? "ligado" : "desligado");
+  if (!c) return;
+  if (!ntrack()) { c.remove(); return; }
+  c.id = "native-view"; c.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;";
+  if (!c.isConnected) video.insertAdjacentElement("afterend", c);
+}
+/** Quadro novo do app, já desenhado no canvas: aplica a pose dele e entrega o mesmo quadro à visão. */
+function onNativeFrame(p) {
+  if (!ntrack() || !reg || !cvReady) return;
+  const measured = p.epoch === nEpoch && p.state === 2;
+  if (measured && !fixedCam) {
+    Hcur = p.H; curZones = {};
+    for (const [k, z] of Object.entries(reg.zones)) curZones[k] = { ...z, quad: z.quad.map((q) => apH(Hcur, q)), center: apH(Hcur, z.center) };
+    if (window.AR3D) AR3D.updatePose(mul3(Hcur, reg.H));
+  }
+  pumpVision(performance.now(), { ext: measured ? { H: p.H, inliers: p.inliers } : null });
+}
+if (typeof NativeCam !== "undefined") NativeCam.onPose(onNativeFrame);
+$("btn-ntrack").addEventListener("click", () => {
+  ntrackOn = !ntrackOn; if (!ntrackOn) YgoApp.trackStop();
+  showNativeTrack(); needReregister("Rastreio trocado.");
+});
 
 async function refreshCameraUI() {
   const sel = $("cam-pick"), zoom = $("cam-zoom"), lens = $("cam-lens");
@@ -146,7 +179,9 @@ function grabFrame() {
   const vw = video.videoWidth, vh = video.videoHeight;
   if (!vw) return null;
   proc.width = PROC_W; proc.height = Math.round((PROC_W * vh) / vw);
-  pctx.drawImage(video, 0, 0, proc.width, proc.height);
+  const np = ntrack() ? NativeCam.pose() : null;
+  if (np) { grabbedId = np.id; YgoApp.trackHold(np.id); }      // o app guarda ESTE quadro como possível referência
+  pctx.drawImage(np ? NativeCam.canvas() : video, 0, 0, proc.width, proc.height);
   return cv.imread(proc);
 }
 
@@ -354,7 +389,7 @@ function watchVideoFrames() {
     shownT = md.captureTime || NativeCam.captureT() || (md.expectedDisplayTime || now) - LAT_MS;
     // os dois rastreadores copiam o quadro AQUI, na mesma tarefa: o horário shownT é mesmo o do quadro copiado (pedido pelo
     // ciclo de desenho podia pegar o quadro seguinte com o horário do anterior)
-    rvfcAt = now; SyncView.pushFrame(shownT); pumpFast(shownT); if (reg && cvReady) pumpVision(performance.now()); video.requestVideoFrameCallback(cb);
+    rvfcAt = now; if (!ntrack()) { SyncView.pushFrame(shownT); pumpFast(shownT); if (reg && cvReady) pumpVision(performance.now()); } video.requestVideoFrameCallback(cb);
   };
   video.requestVideoFrameCallback(cb);
 }
@@ -366,7 +401,7 @@ const frameT = () => shownT || performance.now() - LAT_MS;
 const FAST_W = PROC_W / 2, FAST_ON = !/[?&]rapido=0/.test(location.search);
 let fastReady = false, fastBusy = 0, fusedAt = 0;
 const fastSt = { n: 0, ok: 0, skipped: 0, lat: [], ms: [] };
-const fast = FAST_ON ? new Worker("fast-track.js?v=1.45") : null;
+const fast = FAST_ON ? new Worker("fast-track.js?v=1.46") : null;
 if (fast) {
   fast.onmessage = (e) => {
     const m = e.data;
@@ -394,12 +429,12 @@ const fastInfo = () => ({ on: FAST_ON, ready: fastReady, quadros: fastSt.n, comP
   latP50: Math.round(pctl(fastSt.lat, 0.5)), latP90: Math.round(pctl(fastSt.lat, 0.9)), msP50: Math.round(pctl(fastSt.ms, 0.5)), msP90: Math.round(pctl(fastSt.ms, 0.9)) });
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.45");
+const vision = new Worker("vision-worker.js?v=1.46");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 // 3º worker da visão (mesmo arquivo): confere ATK/DEF de TODAS as casas com monstro no mesmo quadro. No worker do rastreio só
 // cabia uma casa por ciclo (19h07/19h08: ~4 leituras/s para 6 casas). ?pos=0 volta ao rodízio antigo.
-const posWorker = new URLSearchParams(location.search).get("pos") === "0" ? null : new Worker("vision-worker.js?v=1.45&papel=pos");
+const posWorker = new URLSearchParams(location.search).get("pos") === "0" ? null : new Worker("vision-worker.js?v=1.46&papel=pos");
 let posReady = false, posFrame = null, posSweep = 0;
 const posKs = () => Object.keys(track).filter((k) => summonZone(k) && !PENDULUM.has(k) && track[k].state && track[k].pos);
 function posOff(why) { posReady = false; posSweep = 0; console.warn("worker de posição indisponível", why); }
@@ -428,7 +463,7 @@ vision.onmessage = (e) => {
   if (m.type === "init") { visionReady = true; if (!m.hasIndex) console.warn("visão: sem índice de cartas"); updateButtons(); }
   else if (m.type === "register" && !m.error) { regSent = true; scanInitialCards(); }
   else if (m.type === "scanInit" && !m.error) onInitialCards(m);
-  else if (m.type === "pose") { if (reg && regSent) {
+  else if (m.type === "pose") { if (reg && regSent && !ntrack()) {
     // com o rastreador rápido entregando, a pose completa (150–200 ms velha) só reancora; sozinha, entra na tela como antes
     if (!(performance.now() - fusedAt < 400)) SyncView.pushPose(m.tf, m.H);
     if (fast) fast.postMessage({ type: "full", tf: m.tf, H: m.H });
@@ -442,7 +477,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.45&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.46&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -464,6 +499,7 @@ function onIdPrep(m) {
 let regSent = false;
 function sendRegistration(m, r) {
   regSent = false; visPose = null; visionBusy = false; SyncView.reset();
+  if (ntrack()) YgoApp.trackStart(grabbedId, ++nEpoch);
   posReady = false; posSweep = 0;
   const img = new ImageData(new Uint8ClampedArray(m.data), m.cols, m.rows);
   createImageBitmap(img).then((bmp) => {
@@ -493,18 +529,19 @@ function onInitialCards(m) {
   }
   if (m.cards && m.cards.length) setStatus(`Cartas já na mesa: ${m.cards.map((c) => c.best.name).join(", ")}.`, "ok");
 }
-async function pumpVision(t) {
+async function pumpVision(t, nat) {
+  if (ntrack() && !nat) return;                              // com rastreio nativo, só quadros que chegam com a pose
   if (!reg || !visionReady || !regSent || visionBusy || t - lastProc < PROC_MS || !video.videoWidth) return;
   visionBusy = true; lastProc = t;
-  const tf = frameT(), w = PROC_W, h = Math.round((PROC_W * video.videoHeight) / video.videoWidth);
+  const tf = nat ? performance.now() : frameT(), w = PROC_W, h = Math.round((PROC_W * video.videoHeight) / video.videoWidth);
   let bmp;
-  try { bmp = await createImageBitmap(video, { resizeWidth: w, resizeHeight: h, resizeQuality: "medium" }); } catch (e) { visionBusy = false; return; }
+  try { bmp = await createImageBitmap(nat ? NativeCam.canvas() : video, { resizeWidth: w, resizeHeight: h, resizeQuality: "medium" }); } catch (e) { visionBusy = false; return; }   // o canvas é copiado já na chamada: mesmo quadro da pose
   // previsão do giroscópio do último quadro enviado até este (ponto de partida do fluxo óptico)
-  const Hgyro = lastSentT ? Gyro.between(lastSentT, tf, w, h, applyFov()) : null;
+  const Hgyro = !nat && lastSentT ? Gyro.between(lastSentT, tf, w, h, applyFov()) : null;
   const states = {}; for (const [k, s] of Object.entries(track)) states[k] = s.state;
   if (Diag.on) try { Diag.frames.push({ t: Math.round(tf), jpg: diagJpeg(bmp, w, h), Hgyro, states }); } catch (e) { /* só diagnóstico */ }
   if (posReady && !posSweep && !posFrame && posKs().length) try { posFrame = { id: frameSeq + 1, bmp: await createImageBitmap(bmp) }; } catch (e) { /* sem cópia: fica para o próximo quadro */ }
-  vision.postMessage({ type: "frame", id: ++frameSeq, bmp, Hgyro, states, tf, preps: prepQ.splice(0) }, [bmp]);
+  vision.postMessage({ type: "frame", id: ++frameSeq, bmp, Hgyro, ext: nat ? nat.ext : undefined, states, tf, preps: prepQ.splice(0) }, [bmp]);
   vision.lastT = tf;
 }
 
@@ -545,7 +582,7 @@ function onVision(m) {
   const lostNow = heldRun >= HELD_DIM;
   if (lostNow !== trackLost) { trackLost = lostNow; if (window.AR3D) AR3D.setDim(trackLost); }
   // conferência do giroscópio: a previsão desde a leitura anterior tem que chegar mais perto que "não mexer"
-  if (lastVis && !m.held && !m.rejected) {
+  if (lastVis && !ntrack() && !m.held && !m.rejected) {
     const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
     Gyro.calibrate(lastVis.t, tf, lastVis.H, m.H, ref, proc.width, proc.height, applyFov());
   }
@@ -593,14 +630,14 @@ function onVision(m) {
   else if (lost < 3 && (!onVision.lastMsg || nowT - onVision.lastMsg > 1000)) {
     onVision.lastMsg = nowT;
     const ms = m.T ? Math.round((m.T.track || 0) + (m.T.zones || 0) + (m.T.img || 0)) : 0;
-    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · visão ${ms} ms · ${m.flow ? "fluxo" : m.held ? "parado" : "ORB"}${m.zn != null ? " (ajuste " + Math.round(m.zn * 100) + "%)" : ""} · ${Gyro.active() ? "giroscópio" : "SEM giroscópio: " + Gyro.why()}${fixedCam ? " · câmera parada" : ""}`, "ok");
+    setStatus(`Cadastrado · ${fps.toFixed(1)} leituras/s · visão ${ms} ms · ${m.held ? "parado" : ntrack() ? "rastreio nativo" : m.flow ? "fluxo" : "ORB"}${m.zn != null ? " (ajuste " + Math.round(m.zn * 100) + "%)" : ""} · ${ntrack() ? "" : Gyro.active() ? "giroscópio" : "SEM giroscópio: " + Gyro.why()}${fixedCam ? " · câmera parada" : ""}`, "ok");
   }
 }
 function zonesFor(H) { const zones = {}; for (const [k, z] of Object.entries(reg.zones)) zones[k] = { quad: z.quad.map((p) => apH(H, p)) }; return zones; }
 
 // Pose mostrada a cada quadro da tela: última leitura da câmera + giro do celular desde ela (giroscópio).
 function updateShownPose() {
-  if (!visPose || !reg) return;
+  if (ntrack() || !visPose || !reg) return;                  // nativo: a pose é aplicada na chegada do quadro (onNativeFrame)
   SyncView.setWanted(!headset);
   const ref = [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]];
   let now;
@@ -688,7 +725,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.45")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.46")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -874,6 +911,7 @@ function setHeadset(on) {
 $("btn-headset").addEventListener("click", () => setHeadset(!headset));
 $("sbs").addEventListener("click", () => setHeadset(false));
 function drawHeadset() {
+  const src = ntrack() ? NativeCam.canvas() : video;
   const c = $("sbs"), SW = c.clientWidth, SH = c.clientHeight, dpr = Math.min(2, window.devicePixelRatio || 1);
   if (c.width !== Math.round(SW * dpr)) { c.width = Math.round(SW * dpr); c.height = Math.round(SH * dpr); }
   const g = c.getContext("2d"), vw = video.videoWidth, vh = video.videoHeight;
@@ -884,7 +922,7 @@ function drawHeadset() {
   const three = $("three"), tx = three.width / vw, ty = three.height / vh;
   for (let eye = 0; eye < 2; eye++) {
     const x0 = (vw - visW) / 2 + visW / 4 + (eye ? -1 : 1) * EYE_SHIFT * visW;
-    g.drawImage(video, x0, y0, visW / 2, visH, eye * SW / 2, 0, SW / 2, SH);
+    g.drawImage(src, x0, y0, visW / 2, visH, eye * SW / 2, 0, SW / 2, SH);
     if (three.width) g.drawImage(three, x0 * tx, y0 * ty, (visW / 2) * tx, visH * ty, eye * SW / 2, 0, SW / 2, SH);
   }
   g.fillStyle = "#000"; g.fillRect(SW / 2 - 1, 0, 2, SH);
@@ -909,7 +947,7 @@ function loop(t) {
     ctx.strokeStyle = "rgba(61,220,132,0.9)"; ctx.beginPath(); o.forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1]))); ctx.closePath(); ctx.stroke();
   }
   if (!reg || !cvReady) return;
-  if (performance.now() - rvfcAt > 150) pumpVision(t);          // sem requestVideoFrameCallback (ou parado)
+  if (!ntrack() && performance.now() - rvfcAt > 150) pumpVision(t);          // sem requestVideoFrameCallback (ou parado)
   updateShownPose();
   const vm = viewMap();
   for (const [k, z] of Object.entries(curZones)) {

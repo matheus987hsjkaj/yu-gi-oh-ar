@@ -4,7 +4,7 @@
  * Fora do app: NativeCam.has() = false e nada aqui roda. */
 "use strict";
 const NativeCam = (() => {
-  let port = null, canvas = null, ctx = null, busy = false, frames = 0, dropped = 0, track = null, decMs = 0, tLast = 0, gapMs = 0, capT = 0, ageMs = -1;
+  let pose = null, hook = null, port = null, canvas = null, ctx = null, busy = false, frames = 0, dropped = 0, track = null, decMs = 0, tLast = 0, gapMs = 0, capT = 0, ageMs = -1;
   const waiters = [];
   const has = () => { try { return !!(window.YgoApp && YgoApp.hasNativeCamera && YgoApp.hasNativeCamera()); } catch (e) { return false; } };
   window.addEventListener("message", (e) => {
@@ -33,6 +33,18 @@ const NativeCam = (() => {
     if (n < 12 || u[n - 8] !== 89 || u[n - 7] !== 71 || u[n - 6] !== 84 || u[n - 5] !== 49) return { jpg: u, age: -1 };
     return { jpg: u.subarray(0, n - 8), age: new DataView(u.buffer, u.byteOffset + n - 4, 4).getFloat32(0, true) };
   }
+  /** Bloco do app 0.7 (rastreio nativo) entre o JPEG e o rodapé: "YGP1", id, estado, pontos, época (int32) e H 3×3 (float32).
+   *  H = quadro de referência -> este quadro, em px do quadro de 800 de largura. estado: 0 sem referência, 1 perdido, 2 medido. */
+  const POSE_BYTES = 56;
+  function splitPose(u) {
+    const o = u.length - POSE_BYTES;
+    if (o < 4 || u[o] !== 89 || u[o + 1] !== 71 || u[o + 2] !== 80 || u[o + 3] !== 49) return { jpg: u, pose: null };
+    const v = new DataView(u.buffer, u.byteOffset + o, POSE_BYTES), H = [];
+    for (let i = 0; i < 9; i++) H.push(v.getFloat32(20 + 4 * i, true));
+    let state = v.getInt32(8, true);
+    if (state === 2 && !(H.every(Number.isFinite) && Math.abs(H[8]) > 1e-9)) state = 1;
+    return { jpg: u.subarray(0, o), pose: { id: v.getInt32(4, true), state, inliers: v.getInt32(12, true), epoch: v.getInt32(16, true), H } };
+  }
   async function onFrame(ev) {
     const tn = performance.now();
     if (busy || !ctx || tn < nextOk - 5) { dropped++; if (!busy) ack(); return; }   // ainda desenhando o anterior ou acima do teto: pula (sem fila, sem atraso acumulado)
@@ -40,12 +52,14 @@ const NativeCam = (() => {
     busy = true;
     const t0 = performance.now();
     try {
-      const fr = splitFrame(toBytes(ev.data)), cap = fr.age >= 0 && fr.age < 2000 ? tn - fr.age : 0;
-      const bmp = await createImageBitmap(new Blob([fr.jpg], { type: "image/jpeg" }));
+      const fr = splitFrame(toBytes(ev.data)), ps = splitPose(fr.jpg), cap = fr.age >= 0 && fr.age < 2000 ? tn - fr.age : 0;
+      const bmp = await createImageBitmap(new Blob([ps.jpg], { type: "image/jpeg" }));
       if (canvas.width !== bmp.width || canvas.height !== bmp.height) { canvas.width = bmp.width; canvas.height = bmp.height; }
       ctx.drawImage(bmp, 0, 0); bmp.close(); frames++;
       capT = cap; if (cap) { const a = performance.now() - cap; ageMs = ageMs < 0 ? a : 0.9 * ageMs + 0.1 * a; }
       if (track) track.requestFrame();               // stream manual: 1 quadro de vídeo por JPEG recebido (antes 30/s fixos = duplicatas)
+      // na MESMA tarefa do drawImage: quadro e pose vão juntos para a tela
+      pose = ps.pose; if (pose && hook) try { hook(pose); } catch (e) { console.error("rastreio nativo", e); }
       const t1 = performance.now(); decMs = decMs ? 0.9 * decMs + 0.1 * (t1 - t0) : t1 - t0; if (tLast) gapMs = gapMs ? 0.9 * gapMs + 0.1 * (t1 - tLast) : t1 - tLast; tLast = t1;
     } catch (e) { /* quadro ruim: ignora */ }
     busy = false; ack();
@@ -63,6 +77,7 @@ const NativeCam = (() => {
     if (!frames) throw new Error("sem quadros (" + YgoApp.cameraStatus() + ")");
     return s;
   }
-  return { has, start, fov: () => YgoApp.cameraFov(), frames: () => frames, captureT: () => capT, _split: splitFrame,
+  const canTrack = () => { try { return has() && !!(YgoApp.hasNativeTrack && YgoApp.hasNativeTrack()); } catch (e) { return false; } };
+  return { has, canTrack, canvas: () => canvas, pose: () => pose, onPose: (f) => { hook = f; }, _splitPose: splitPose, start, fov: () => YgoApp.cameraFov(), frames: () => frames, captureT: () => capT, _split: splitFrame,
     info: () => YgoApp.cameraStatus() + (ageMs >= 0 ? ` · sensor→desenho na página ${ageMs.toFixed(0)} ms` : "") + ` · página: ${frames} desenhados, ${dropped} pulados, decodificar+desenhar ${decMs.toFixed(1)} ms, intervalo ${gapMs.toFixed(0)} ms, stream ${track ? "manual" : "30 fps"}, teto ${MAX_FPS}/s` };
 })();

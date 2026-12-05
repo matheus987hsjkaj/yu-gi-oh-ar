@@ -307,10 +307,17 @@ function stepToward(Hfrom, Hto) {
   const w = CORR_STEP_PX / d, a = Hfrom.map((v) => v / Hfrom[8]), b = Hto.map((v) => v / Hto[8]);
   return a.map((v, i) => v + (b[i] - v) * w);
 }
-function proposeTracking(m, gray, Hgyro) {
+function proposeTracking(m, gray, Hgyro, ext) {
   if (fixedCam) {
     const Ht = lastHtrack || I3;
     return { r: { H: Ht, Htrack: Ht, inliers: 0, held: true, pending: null } };
+  }
+  // pose medida pelo app (rastreio nativo): não rastreia aqui, só confere se é um tapete plausível. null = app perdido.
+  if (ext !== undefined) {
+    const good = !!ext && (reg.virtual || poseOk(ext.H));
+    const H = good ? ext.H : lastHtrack || I3;
+    failN = good ? 0 : failN + 1;
+    return { r: { H, Htrack: H, inliers: good ? ext.inliers : 0, flow: good, held: !good, pending: null } };
   }
   frameN++; corrRaw = 0; corrUsed = 0;
   let t0 = performance.now();
@@ -401,7 +408,7 @@ function onFrame(msg) {
   let t0 = performance.now();
   const m = bitmapToMat(msg.bmp), gray = new cv.Mat(); cv.cvtColor(m, gray, cv.COLOR_RGBA2GRAY);
   T.img = performance.now() - t0; t0 = performance.now();
-  const prop = proposeTracking(m, gray, msg.Hgyro);
+  const prop = proposeTracking(m, gray, msg.Hgyro, msg.ext);
   T.track = performance.now() - t0; t0 = performance.now();
   if (!prop) { m.delete(); gray.delete(); runPreps(msg.preps); return { ok: false }; }
   // v1.40: a pose sai assim que é medida; casas e preparo de identificação vêm depois e não entram na latência dela
