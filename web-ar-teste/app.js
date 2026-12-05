@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.24");
+const vision = new Worker("vision-worker.js?v=1.25");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -373,7 +373,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.24&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.25&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -483,6 +483,7 @@ function onVision(m) {
   if (m.rejected) return;
   // PERSISTÊNCIA (zone-logic.js): perder o campo (celular virou, mão na frente, pose não medida) NÃO é tirar a carta; sumir exige
   // 4 leituras paradas e 0,8 s, e várias casas lendo vazia de uma vez = visão perdida. Ver o comentário do módulo.
+  for (const [k, t] of Object.entries(track)) t.monster = !!(window.AR3D && AR3D.hasMonster(k));   // proteção de "visão perdida" só para casas com monstro
   const zr = ZoneLogic.step(track, m, performance.now(), summonZone, zoneSt);
   if (zr.skipped) return;
   const massEmpty = zr.massEmpty;
@@ -592,7 +593,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.24")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.25")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }

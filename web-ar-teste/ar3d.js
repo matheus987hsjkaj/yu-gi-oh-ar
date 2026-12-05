@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.24";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.25";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -320,6 +320,7 @@ export function projectZone(key) {
 /** Diagnóstico: nome da animação tocando no monstro da zona (ou null). */
 export function activeClip(key) { const s = live[key]; return s && s.active ? s.active.getClip().name : null; }
 
+export function hasMonster(key) { const s = live[key]; return !!s && !s.dying; }
 export function liveCount() { return Object.keys(live).length; }
 
 // Tamanho do monstro EM MOVIMENTO: a caixa do modelo parado (pose de repouso) não inclui asas abertas etc.

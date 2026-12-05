@@ -1,7 +1,7 @@
 /* Decisão de "carta apareceu / carta saiu" por casa, com confiança e histerese (v1.18). Função pura: sem DOM, sem worker.
  * - Pose duvidosa (não medida / poucos pontos): as casas NÃO são lidas; nada muda (perder o campo não é tirar a carta).
  * - Aparecer: 2 leituras paradas e 0,25 s. Sumir (casa com monstro lendo vazia): 4 leituras paradas e 0,8 s.
- * - Várias casas ocupadas lendo vazia no mesmo quadro (≥ 3 e ≥ 60%) = visão perdida/coberta: não conta como retirada. */
+ * - Várias casas COM MONSTRO lendo vazia no mesmo quadro (≥ 3 e ≥ 60%) = visão perdida/coberta: não conta como retirada. */
 "use strict";
 var ZoneLogic = (function () {
   const P = { STILL_MAX: 14, APPEAR_MS: 250, APPEAR_READS: 2, REMOVE_MS: 800, REMOVE_READS: 4, TRUST_INLIERS: 20 };
@@ -11,7 +11,9 @@ var ZoneLogic = (function () {
   function step(track, m, now, summon, st) {
     if (!poseTrusted(m)) { st.bad = true; return { skipped: true, massEmpty: false, changes: [] }; }
     if (st.bad) { st.bad = false; for (const t of Object.values(track)) { t.pend = null; t.n = 0; t.emptyN = 0; t.goneN = 0; } }
-    const occK = Object.keys(m.obs).filter((k) => track[k] && track[k].state && summon(k)), emptyK = occK.filter((k) => m.obs[k] == null);
+    // Só casas COM MONSTRO entram na proteção "várias vazias juntas = visão perdida": casa marcada ocupada sem monstro (carta não
+    // reconhecida, leitura antiga) não tem o que preservar, e contá-la travava a limpeza (21h54_1: 7 casas presas).
+    const occK = Object.keys(m.obs).filter((k) => track[k] && track[k].state && track[k].monster && summon(k)), emptyK = occK.filter((k) => m.obs[k] == null);
     const massEmpty = occK.length >= 3 && emptyK.length >= 3 && emptyK.length >= 0.6 * occK.length;
     const changes = [];
     for (const [k, key] of Object.entries(m.obs)) {

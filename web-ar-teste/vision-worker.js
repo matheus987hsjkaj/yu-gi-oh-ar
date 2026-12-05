@@ -38,7 +38,7 @@ function bitmapToMat(bmp) {
 function refCorners() { return [reg.zones.FIELD.quad[0], reg.zones.GY.quad[1], reg.zones.MAIN_DECK.quad[2], reg.zones.EXTRA_DECK.quad[3]]; }
 function cornerMove(Ha, Hb) { return Math.max(...refCorners().map((p) => { const a = apH(Ha, p), b = apH(Hb, p); return Math.hypot(a[0] - b[0], a[1] - b[1]); })); }
 function corrected(Htrack) { return mul3(Htrack, mul3(reg.H, mul3([1, 0, gOff[0], 0, 1, gOff[1], 0, 0, 1], inv3(reg.H)))); }
-let zoneActive = {};
+let zoneActive = {}, lastObsOK = {};
 // Zona visível = os 4 cantos dentro da imagem (tolerando um corte de até `cut` × o lado da casa nas comuns). Fora da imagem o recorte
 // sai preto e lia "carta"/"vazia" a esmo: agora a casa fica SEM leitura (estado mantido), não vira remoção.
 function quadInFrame(q, W, H, margin) { return q.every((p) => p[0] >= margin && p[1] >= margin && p[0] <= W - margin && p[1] <= H - margin); }
@@ -205,11 +205,16 @@ function onFrame(msg) {
     const patch = zonePatch(m, z.quad), o = readZone(patch, empty[k]);
     obs[k] = o.occupied ? o.position : null; patches[k] = patch;
   }
-  const changing = Object.keys(obs).filter((k) => obs[k] !== (msg.states[k] || null)).length;
+  // Comparado com a última leitura ACEITA (não com o estado do app): borrão muda muitas casas de um quadro para o outro; estado
+  // velho do app não. Antes, com > 6 casas do estado erradas, todo quadro era rejeitado e o estado nunca se corrigia
+  // (diagnóstico 21h54_1: 73 de 117 quadros rejeitados, 7 casas "ocupadas" vazias na imagem).
+  const base = (k) => (k in lastObsOK ? lastObsOK[k] : msg.states[k] || null);
+  const changing = Object.keys(obs).filter((k) => obs[k] !== base(k)).length;
   // Muitas casas "mudando" ao mesmo tempo = imagem borrada/escura, não cartas: as CASAS desse quadro não valem,
   // mas a POSE vale (antes o quadro inteiro era jogado fora e a grade ficava parada enquanto o celular andava).
   const rejected = changing > MAX_SIMULTANEOUS;
   acceptKey(tracker, prop.r, !rejected);
+  if (!rejected) Object.assign(lastObsOK, obs);
   if (!rejected) for (const k of Object.keys(obs)) { mot[k] = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k]; }
   for (const k of Object.keys(lastPatch)) if (!(k in obs)) delete lastPatch[k];   // casa que saiu da imagem: volta sem "movimento" antigo
   T.zones = performance.now() - t0;
@@ -384,7 +389,7 @@ function register(msg) {
   reg = msg.reg; setPitchMM(msg.pitch); if (msg.hfov > 20 && msg.hfov < 130) HFOV_DEG = msg.hfov;
   for (const k of Object.keys(cards)) dropCard(k);
   gOff = [0, 0]; deformRun = null; frameN = 0; lastHtrack = I3; lastHg = mul3(I3, reg.H);
-  empty = {}; for (const k in lastPatch) delete lastPatch[k];
+  empty = {}; for (const k in lastPatch) delete lastPatch[k]; lastObsOK = {};
   for (const [k, z] of Object.entries(reg.zones)) empty[k] = zonePatch(m, z.quad);
   zoneActive = {}; for (const [k, z] of Object.entries(reg.zones)) zoneActive[k] = !z.extra || quadInFrame(z.quad, m.cols, m.rows, 2);   // Zona Extra só vale se estava INTEIRA na imagem do cadastro (senão a referência de vazio é preta)
   // vista de cima de cada casa de monstro/pêndulo vazia, para achar a carta pela diferença

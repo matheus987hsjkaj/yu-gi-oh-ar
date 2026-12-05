@@ -151,3 +151,9 @@
 ## v1.24 (diagnósticos 21h43/21h44/21h44_1, APK 0.4 com v1.23)
 - Medido: pausas de pose de 1,0–4,4 s (8/11/16 por gravação), TODAS com uma identificação em andamento. Identificação no Poco: mediana 0,17–0,36 s (v1.20–1.22) → 0,9–1,1 s, máx 2,9 s (v1.23, busca de pilha sem limite + recorte girado sempre). O worker da visão não calcula pose enquanto identifica.
 - Correção: identificação em 2 workers (mesmo vision-worker.js; `?papel=id`). `idPrep` (visão: findCardAt + pose congelada, 60–100 ms no harness) → `idRun` (worker id: comparação de arte) → `idAnchor` (visão). Fallback para `identify` no worker da visão até o id carregar. Recorte girado 180° só como resgate (não reconhecida). Busca de pilha: só casas de monstro, a partir da 2ª tentativa, orçamento 300 ms. Harness: resultados iguais ao caminho antigo; bloqueio do rastreio 0,3–1,6 s → 60–100 ms (Node).
+
+## v1.25 (diagnósticos 21h54/21h54_1, APK 0.4 com v1.24)
+- Medido: pausas de pose > 1 s = 0 nos dois (antes 8–16 por gravação): a identificação em worker separado (v1.24) resolveu o congelamento. Pausa máx 531 ms.
+- Medido (21h54_1): 73/117 quadros rejeitados. O app tinha 7–10 casas "ocupadas" vazias na imagem (M2, E1, E2, ST_1–3, decks); o worker rejeitava o quadro com > 6 casas diferentes DO ESTADO DO APP → leitura nunca chegava → estado nunca corrigia (impasse). E a proteção massEmpty contava casas sem monstro.
+- Correção: worker compara com a última leitura ACEITA (`lastObsOK`), não com o estado; ZoneLogic massEmpty só conta casas com monstro vivo (`AR3D.hasMonster`). Harness: 21h54_1 97→0 rejeitados; 19h04/20h46/20h48/21h33 = 0.
+- Aberto: 21h54 — 20 identificações, todas score 0 (ST_5, M1, E1, E2 com leituras alternando em ângulo forte).
