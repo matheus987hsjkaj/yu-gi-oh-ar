@@ -141,7 +141,6 @@ class Tracker(refGray: Mat) {
      */
     fun correct(abs: Absolute, hThen: Mat?, current: Mat): Double {
         val now = h
-        if (now != null && hThen == null) return -1.0
         if (now == null) {
             // perdido: parte da pose do ORB e confirma pelo fluxo no próximo quadro
             h?.release(); h = abs.h.clone(); inliers = abs.inliers
@@ -150,7 +149,8 @@ class Tracker(refGray: Mat) {
             return 0.0
         }
         // movimento desde o quadro do ORB (pela própria pose do fluxo) aplicado sobre a pose absoluta
-        val inv = hThen.inv(); val motion = Mat(); val fixed = Mat()
+        val past = hThen ?: return -1.0
+        val inv = past.inv(); val motion = Mat(); val fixed = Mat()
         Core.gemm(now, inv, 1.0, Mat(), 0.0, motion)
         Core.gemm(motion, abs.h, 1.0, Mat(), 0.0, fixed)
         val c = MatOfPoint2f(Point(ref.cols() / 2.0, ref.rows() / 2.0)); val a = MatOfPoint2f(); val b = MatOfPoint2f()
