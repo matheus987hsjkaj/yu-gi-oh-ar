@@ -19,9 +19,10 @@
 var SyncView = (function () {
   const MAX_FRAMES = 24, SHOW_W = 1024, POSE_STALE_MS = 1500, D_INIT = 250, D_MIN = 60, D_MAX = 700, TAU = 100;
   // gain: ganho da extrapolação; hmax: horizonte que o atraso tenta respeitar; hcap: teto duro; lat: percentil da latência
+  // v1.33: equilibrado hmax 250→100 e gain 0,75→0,6 (diagnóstico 10h31 simulado: tremor da grade 0,52→0,29 px/tela; D 360→468 ms)
   const MODES = {
     estavel: { label: "estável", gain: 0, hmax: 0, hcap: 0, lat: 0.9, margin: 40 },
-    equilibrado: { label: "equilibrado", gain: 0.75, hmax: 250, hcap: 350, lat: 0.75, margin: 20 },
+    equilibrado: { label: "equilibrado", gain: 0.6, hmax: 100, hcap: 350, lat: 0.75, margin: 20 },
     rapido: { label: "rápido", gain: 0.75, hmax: 400, hcap: 500, lat: 0.5, margin: 0 },
   };
   const MODE_ORDER = ["equilibrado", "rapido", "estavel"];
