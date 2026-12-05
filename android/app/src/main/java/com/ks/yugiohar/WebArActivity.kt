@@ -102,6 +102,11 @@ class WebArActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@WebArActivity, MainActivity::class.java)) }
         }
         root.addView(cams, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END))
+        val nativeAr = Button(this).apply {
+            text = "AR nativo"; isAllCaps = false; alpha = 0.75f
+            setOnClickListener { startActivity(Intent(this@WebArActivity, NativeArActivity::class.java)) }
+        }
+        root.addView(nativeAr, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         setContentView(root)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {

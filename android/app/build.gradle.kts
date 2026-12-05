@@ -10,8 +10,9 @@ android {
         applicationId = "com.ks.yugiohar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.4"
+        versionCode = 3
+        versionName = "0.5"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // Poco e emulador
     }
     buildTypes { getByName("debug") { isMinifyEnabled = false } }
     compileOptions {
@@ -22,6 +23,7 @@ android {
 }
 
 dependencies {
+    implementation("org.opencv:opencv:4.10.0")
     val camerax = "1.4.1"
     implementation("androidx.camera:camera-core:$camerax")
     implementation("androidx.camera:camera-camera2:$camerax")

@@ -34,5 +34,13 @@ sleep 20; alive "voltou ao AR (lente trocada: página recarrega)"
 tap "Abrir a câmera"
 sleep 15; alive "abriu a câmera do app"
 adb exec-out screencap -p > tela_ar2.png
+# protótipo nativo: congela sozinho (autotest), rastreia a câmera emulada e grava 20 s
+adb shell am start -W -n $PKG/.NativeArActivity --ez autotest true
+sleep 20; alive "AR nativo"
+tap "Gravar 20 s"
+sleep 28; alive "AR nativo depois de gravar"
+adb exec-out screencap -p > tela_nativo.png
+adb shell ls -l /sdcard/Download/
+adb logcat -d -s YGONative | tail -25
 adb logcat -d > logcat-full.txt
-grep -E "FATAL EXCEPTION|AndroidRuntime|chromium.*Uncaught|Console" logcat-full.txt | head -300 > logcat.txt || true
+grep -E "YGONative|FATAL EXCEPTION|AndroidRuntime|chromium.*Uncaught|Console" logcat-full.txt | head -300 > logcat.txt || true
