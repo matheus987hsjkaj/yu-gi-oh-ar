@@ -9,7 +9,8 @@
  *  3) cartas reconhecidas como marcos fixos (gOff); guarda de deformação (15%).
  */
 "use strict";
-importScripts("lib/opencv-4.10.0.js", "mat.js" + self.location.search);   // mesma versão do worker (cache do celular)
+const VQ = self.location.search.replace(/[&?]papel=\w+/, "");    // versão (cache do celular); o papel ("id") não muda os arquivos
+importScripts("lib/opencv-4.10.0.js", "mat.js" + VQ);
 
 const WEAK_INLIERS = 40, HOLD_PX = 4, DEFORM_MAX = 0.6, DEFORM_CONFIRM = 5, MAX_SIMULTANEOUS = 6;
 const ORB_EVERY = 15, ORB_FIX_INLIERS = 60, ORB_FIX_PX = 2.5, RELOC_INLIERS = 40;
@@ -222,7 +223,8 @@ function onFrame(msg) {
 
 // ---------------------------------------------------------------- cartas
 const refTop = {}, refFrame = {};
-const EXTRA_SIZE_TOL = 1.35;   // medido: carta deitada na Zona Extra = 68×76 mm pela diferença (20h46); ver findCardAt
+const EXTRA_SIZE_TOL = 1.35;
+const PILE_BUDGET_MS = 300;   // busca da carta de cima de uma pilha: tempo máximo extra por identificação (roda no worker "id": não para o rastreio)   // medido: carta deitada na Zona Extra = 68×76 mm pela diferença (20h46); ver findCardAt
 function findCardAt(k) {
   if (!lastLo || !lastHg) return null;
   const z = reg.zones[k]; let f = null;
@@ -260,10 +262,25 @@ function anchorCard(k, f) {
   dropCard(k);
   cards[k] = { fk: f.gk, fr: f.gr, tpl: cardTemplate(lastLo, lastHg, f) };
 }
-function identify(msg) {
+// Identificação em 2 partes. A comparação de arte é cara (0,2–1 s no celular) e, feita aqui, parava o rastreio: o campo
+// congelava a cada identificação (diagnósticos 21h43/21h44: pausas de pose de 1–4,4 s, todas durante uma identificação).
+//  - idPrep (este worker, rápido): acha a carta na casa e congela a pose do momento;
+//  - identifyRun (2º worker "id", mesmo arquivo): compara a arte. O rastreio continua enquanto isso.
+function idPrep(msg) {
+  const k = msg.k, f0 = findCardAt(k), found = f0 && f0.own ? f0 : null, z = reg.zones[k];
+  let c0 = null;
+  if (msg.pile && /^(MONSTER_|EXTRA_MZ_)/.test(k)) {
+    c0 = found && { gk: found.gk, gr: found.gr, th: found.th };
+    if (!c0 && refTop[k]) try { const d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], /^EXTRA_MZ_/.test(k) ? EXTRA_SIZE_TOL : 1); if (d && Math.hypot((d.gk - z.k) * PITCH_MM[0], (d.gr - z.rr) * PITCH_MM[1]) < 40) c0 = { gk: d.gk, gr: d.gr, th: d.th }; } catch (e) { console.error(e); }
+    if (!c0) c0 = { gk: z.k, gr: z.rr, th: 0 };
+  }
+  return { k, Hg: lastHg.slice(), loW: lastLo.cols, pitch: PITCH_MM.slice(), f0, found, c0, pile: !!msg.pile, dbg: !!msg.dbg,
+    zoneQuad: zonesFor(mul3(lastHg, inv3(reg.H)))[k].quad };
+}
+function identifyRun(job, hi) {
   let topScores = null;
-  const k = msg.k, f0 = findCardAt(k), found = f0 && f0.own ? f0 : null;
-  const hi = bitmapToMat(msg.bmp), s = hi.cols / lastLo.cols;
+  const k = job.k, f0 = job.f0, found = job.found, lastHg = job.Hg, s = hi.cols / job.loW;
+  setPitchMM(job.pitch);
   const good = (x) => x && x.best && x.best.score >= ID_MIN && x.second.score <= x.best.score / 2;
   const goodArt = (x) => x && x.byArt && x.best.score >= ID_ART_MIN && x.second.score <= x.best.score / 3;
   const idBy = (quad) => { try { return identifyCard(cardIndex, hi, quad.map(([x, y]) => [x * s, y * s])); } catch (e) { console.error(e); return null; } };
@@ -279,7 +296,7 @@ function identify(msg) {
       if (!goodArt(r)) r = idBy(cardQuad(lastHg, found, 1.1));
     }
     const byCardNow = goodArt(r) || good(r);
-    if (!byCardNow) { const r2 = idBy(zonesFor(mul3(lastHg, inv3(reg.H)))[k].quad); if (!r || (r2 && r2.best.score > r.best.score)) r = r2; }
+    if (!byCardNow) { const r2 = idBy(job.zoneQuad); if (!r || (r2 && r2.best.score > r.best.score)) r = r2; }
   }
   // Carta deitada (DEF): de que lado está o TOPO dela? A arte só casa com o recorte na orientação certa; testa o recorte
   // como está (topo = −ul) e girado 180° (topo = +ul). Só acrescenta: o recorte normal continua o mesmo de antes, e o girado
@@ -288,18 +305,17 @@ function identify(msg) {
   // diferença não dão a carta de cima. Procura a arte da carta nominal (59 × 86) em volta do centro da mancha, em pé (ATK) e
   // deitada nos dois sentidos (DEF), com pequenos deslocamentos; a primeira que o índice reconhece é a carta de cima.
   let pile = null;
-  if (cardIndex && !(goodArt(r) || good(r)) && !msg.noPile) {
-    const z = reg.zones[k];
-    let c0 = found && { gk: found.gk, gr: found.gr, th: found.th };
-    if (!c0 && refTop[k]) try { const d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], /^EXTRA_MZ_/.test(k) ? EXTRA_SIZE_TOL : 1); if (d && Math.hypot((d.gk - z.k) * PITCH_MM[0], (d.gr - z.rr) * PITCH_MM[1]) < 40) c0 = { gk: d.gk, gr: d.gr, th: d.th }; } catch (e) { console.error(e); }
-    if (!c0) c0 = { gk: z.k, gr: z.rr, th: 0 };
+  // Só em casa de monstro, só a partir da 2ª tentativa (job.c0) e com orçamento de tempo PILE_BUDGET_MS (atraso da identificação).
+  const tPile = performance.now(), inBudget = () => performance.now() - tPile < PILE_BUDGET_MS;
+  if (cardIndex && !(goodArt(r) || good(r)) && job.c0) {
+    const c0 = job.c0;
     const th0 = c0.th || 0, shifts = [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]];
     let bestP = null;
     search: for (const ori of [Math.PI / 2, th0, th0 + Math.PI]) for (const [a, b] of shifts) {
       const card = { gk: c0.gk + a / PITCH_MM[0], gr: c0.gr + b / PITCH_MM[1], th: ori, s: 59, l: 86, def: Math.abs(Math.cos(ori)) > Math.abs(Math.sin(ori)), pile: true };
       let x = null; try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, card, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
       if (x && (!bestP || x.best.score > bestP.x.best.score)) bestP = { x, card };
-      if (goodArt(x)) break search;
+      if (goodArt(x) || !inBudget()) break search;
     }
     if (bestP && goodArt(bestP.x)) { pile = bestP.card; r = bestP.x; }
   }
@@ -310,31 +326,26 @@ function identify(msg) {
       const card = { gk: found.gk + a / PITCH_MM[0], gr: found.gr + b / PITCH_MM[1], th: Math.PI / 2, s: 59, l: 86, def: false, pile: true };
       let x = null; try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, card, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
       if (goodArt(x) && x.best.passcode === r.best.passcode) { pile = card; r = x; break; }
+      if (!inBudget()) break;
     }
   }
+  // Carta deitada não reconhecida: tenta o recorte girado 180° (o topo pode estar para o outro lado). Antes isto rodava SEMPRE
+  // (para virar o monstro para o topo da carta, removido na v1.21) e dobrava o custo da identificação de carta deitada.
   let topDir = null;
-  if (cardIndex && found && found.def && !pile) {
-    const artBest = (card) => {
-      let b = null;
-      for (const c of cardVariants(card)) {
-        let x = null;
-        try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, c, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
-        if (x && (!b || x.best.score > b.best.score)) b = x;
-        if (goodArt(b)) break;
-      }
-      return b;
-    };
-    const rN = r && r.byArt ? r : artBest(found), rF = artBest({ ...found, th: found.th + Math.PI });
-    const sN = goodArt(rN) ? rN.best.score : 0, sF = goodArt(rF) ? rF.best.score : 0;
-    const ul = [Math.cos(found.th), Math.sin(found.th)];
-    if (sN > 0 && sN >= sF) topDir = [-ul[0], -ul[1]];
-    else if (sF > 0) { topDir = [ul[0], ul[1]]; if (!goodArt(r) && !good(r)) r = rF; }
-    topScores = { sN: Math.round(sN), sF: Math.round(sF) };
+  if (cardIndex && found && found.def && !pile && !(goodArt(r) || good(r))) {
+    let b = null;
+    for (const c of cardVariants({ ...found, th: found.th + Math.PI })) {
+      let x = null;
+      try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, c, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
+      if (x && (!b || x.best.score > b.best.score)) b = x;
+      if (goodArt(b)) break;
+    }
+    if (goodArt(b)) { r = b; topScores = { sF: Math.round(b.best.score) }; }
   }
   // Só no diagnóstico: o que a identificação "viu" (recorte cinza da casa em alta resolução) e a carta achada, própria ou da vizinha.
   let dbg = null;
-  if (msg.dbg) try {
-    const zq = zonesFor(mul3(lastHg, inv3(reg.H)))[k].quad.map(([x, y]) => [x * s, y * s]);
+  if (job.dbg) try {
+    const zq = job.zoneQuad.map(([x, y]) => [x * s, y * s]);
     const xs = zq.map((p) => p[0]), ys = zq.map((p) => p[1]);
     const x0 = Math.max(0, Math.floor(Math.min(...xs))), y0 = Math.max(0, Math.floor(Math.min(...ys)));
     const x1 = Math.min(hi.cols, Math.ceil(Math.max(...xs))), y1 = Math.min(hi.rows, Math.ceil(Math.max(...ys)));
@@ -346,20 +357,25 @@ function identify(msg) {
       roi.delete(); g.delete(); sm.delete();
     }
   } catch (e) { console.error(e); }
-  hi.delete();
   const foundOut = pile || found;
   const byCard = !!foundOut && (goodArt(r) || good(r));
-  if (byCard) anchorCard(k, foundOut);
   const ok = byCard || (good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
   return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
     found: foundOut ? { gk: foundOut.gk, gr: foundOut.gr, def: foundOut.def, pile: !!pile, ambiguous: !pile && !!foundOut.ambiguous } : null, topDir, topScores,
-    near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg };
+    near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg, anchor: byCard ? foundOut : null };
 }
 
+/** Caminho num só worker (teste/compatibilidade): prepara, compara e ancora. */
+function identify(msg) {
+  const job = idPrep(msg), hi = bitmapToMat(msg.bmp);
+  let out; try { out = identifyRun(job, hi); } finally { hi.delete(); }
+  if (out.anchor) anchorCard(out.k, out.anchor);
+  return out;
+}
 // ---------------------------------------------------------------- mensagens
 async function init() {
   if (cv instanceof Promise) self.cv = await cv; else if (!cv.Mat) await new Promise((r) => (cv.onRuntimeInitialized = r));
-  try { cardIndex = loadCardIndex(await (await fetch("cartas-indice.json" + self.location.search)).json()); } catch (e) { cardIndex = null; }
+  try { cardIndex = loadCardIndex(await (await fetch("cartas-indice.json" + VQ)).json()); } catch (e) { cardIndex = null; }
   ready = true;
   return { hasIndex: !!cardIndex };
 }
@@ -441,17 +457,20 @@ async function pump() {
     try {
       if (msg.type === "init") out = await init();
       else if (!ready) out = { error: "visão ainda carregando" };
+      else if (msg.type === "idRun") { const hi = bitmapToMat(msg.bmp); try { out = identifyRun(msg.job, hi); } finally { hi.delete(); } }
       else if (msg.type === "register") out = register(msg);
       else if (!reg) out = { error: "sem cadastro" };
       else if (msg.type === "frame") out = onFrame(msg);
       else if (msg.type === "identify") out = identify(msg);
+      else if (msg.type === "idPrep") out = { k: msg.k, job: idPrep(msg) };
+      else if (msg.type === "idAnchor") { if (msg.f) anchorCard(msg.k, msg.f); out = { k: msg.k }; }
       else if (msg.type === "scanInit") out = scanInit(msg);
       else if (msg.type === "findCard") { const f = findCardAt(msg.k); out = { k: msg.k, purpose: msg.purpose, found: f ? { gk: f.gk, gr: f.gr, def: f.def, byDiff: !!f.byDiff } : null }; }
       else if (msg.type === "reanchor") { const f = lastFound[msg.k]; if (f && cards[msg.k]) anchorCard(msg.k, f); out = { k: msg.k }; }
       else if (msg.type === "dropCard") { dropCard(msg.k); out = { k: msg.k }; }
       else if (msg.type === "fixedCam") { fixedCam = msg.on; deformRun = null; out = {}; }
       else out = { error: "pedido desconhecido " + msg.type };
-    } catch (e) { out = { error: e.message, stack: e.stack }; if (msg.bmp && msg.bmp.close) try { msg.bmp.close(); } catch (_) {} }
+    } catch (e) { out = { k: msg.k, error: e.message, stack: e.stack }; if (msg.bmp && msg.bmp.close) try { msg.bmp.close(); } catch (_) {} }
     self.postMessage({ type: msg.type, id: msg.id, ...out });
   }
   running = false;

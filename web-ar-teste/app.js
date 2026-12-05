@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.23");
+const vision = new Worker("vision-worker.js?v=1.24");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -366,10 +366,32 @@ vision.onmessage = (e) => {
   else if (m.type === "scanInit" && !m.error) onInitialCards(m);
   else if (m.type === "frame") { visionBusy = false; if (!m.error) onVision(m); }
   else if (m.type === "identify") onIdentified(m);
+  else if (m.type === "idPrep") onIdPrep(m);
   else if (m.type === "findCard") { if (m.purpose === "gone") goneBusy = false; onFoundCard(m); }
 };
 vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na visão em segundo plano: " + e.message, "bad"); };
 vision.postMessage({ type: "init" });
+// 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
+// (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
+const idWorker = new Worker("vision-worker.js?v=1.24&papel=id");
+let idReady = false;
+const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
+idWorker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === "init") { idReady = !m.error && m.hasIndex; if (!idReady) console.warn("worker de identificação indisponível", m.error || "sem índice"); return; }
+  if (m.type !== "idRun") return;
+  if (m.error) { console.warn("identificação:", m.error); onIdentified({ k: m.k, ok: false, error: m.error }); return; }
+  if (m.anchor) vision.postMessage({ type: "idAnchor", k: m.k, f: m.anchor });
+  onIdentified(m);
+};
+idWorker.onerror = (e) => { idReady = false; console.error("worker id", e.message); };
+idWorker.postMessage({ type: "init" });
+function onIdPrep(m) {
+  const bmp = idBmp[m.k]; delete idBmp[m.k];
+  if (!bmp) return;
+  if (m.error || !m.job || !idReady) { bmp.close(); if (m.error) onIdentified({ k: m.k, ok: false, error: m.error }); return; }
+  idWorker.postMessage({ type: "idRun", job: m.job, bmp }, [bmp]);
+}
 let regSent = false;
 function sendRegistration(m, r) {
   regSent = false; visPose = null; visionBusy = false; SyncView.reset();
@@ -570,7 +592,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.23")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.24")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -579,7 +601,11 @@ async function identifyZone(k) {
   let bmp;
   try { bmp = await createImageBitmap(video); } catch (e) { return; }
   if (Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "identificar", k });
-  vision.postMessage({ type: "identify", k, bmp, dbg: Diag.on && Diag.crops < 14 }, [bmp]);
+  const pile = !!(idState[k] && (idState[k].tries >= 1 || idState[k].reid)), dbg = Diag.on && Diag.crops < 14;
+  if (!idReady) { vision.postMessage({ type: "identify", k, bmp, pile, dbg }, [bmp]); return; }
+  if (idBmp[k]) idBmp[k].close();
+  idBmp[k] = bmp;
+  vision.postMessage({ type: "idPrep", k, pile, dbg });
 }
 function onIdentified(m) {
   if (Diag.on) { Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found, near: m.near, topScores: m.topScores, crop: m.dbg || undefined }); if (m.dbg) Diag.crops++; }

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.23)</title>
+<title>Teste de AR — Yu-Gi-Oh! na mesa (v1.24)</title>
 <style>
   :root { color-scheme: dark; --bg:#05080c; --fg:#e8eef5; --muted:#93a3b3; --you:#36c2ff; --ok:#3ddc84; --warn:#f2c14e; --bad:#ff5a6e; }
   * { box-sizing: border-box; }
@@ -110,7 +110,7 @@
 
 <div id="help">
   <div class="card">
-    <h1>Teste de AR na mesa — versão 1.23</h1>
+    <h1>Teste de AR na mesa — versão 1.24</h1>
     <ol>
       <li>Com a sua metade do tapete <b>vazia</b> na tela (pode ser de perto), toque em <b>Analisar tapete</b>. As zonas aparecem em verde.</li>
       <li>Libere <b>Sensores de movimento</b> para o site (Brave: cadeado → Configurações do site). O status deve mostrar "giroscópio".</li>
@@ -121,16 +121,16 @@
   </div>
 </div>
 
-<script src="mat.js?v=1.23"></script>
-<script src="gyro.js?v=1.23"></script>
-<script src="native-cam.js?v=1.23"></script>
-<script src="sync-view.js?v=1.23"></script>
-<script src="zone-logic.js?v=1.23"></script>
-<script src="app.js?v=1.23"></script>
+<script src="mat.js?v=1.24"></script>
+<script src="gyro.js?v=1.24"></script>
+<script src="native-cam.js?v=1.24"></script>
+<script src="sync-view.js?v=1.24"></script>
+<script src="zone-logic.js?v=1.24"></script>
+<script src="app.js?v=1.24"></script>
 <script src="lib/opencv-4.10.0.js" async onload="onOpenCvLoaded()"></script>
 <script type="module">
-  import * as AR3D from "./ar3d.js?v=1.23";
-  import { modelForPasscode } from "./modelos-config.js?v=1.23";
+  import * as AR3D from "./ar3d.js?v=1.24";
+  import { modelForPasscode } from "./modelos-config.js?v=1.24";
   window.AR3D = AR3D; window.modelForPasscode = modelForPasscode;
   AR3D.init(document.getElementById("three"));
   const sel = document.getElementById("model-pick");
@@ -143,7 +143,7 @@
     if (pick) sel.value = pick;
   };
   fill();
-  AR3D.loadLibrary("1.23").then(async (n) => { fill(sel.value); if (n) console.log(`biblioteca: ${n} modelos, ${await AR3D.cachedCount()} já no aparelho`); });
+  AR3D.loadLibrary("1.24").then(async (n) => { fill(sel.value); if (n) console.log(`biblioteca: ${n} modelos, ${await AR3D.cachedCount()} já no aparelho`); });
   const sizeMsg = (f) => { document.getElementById("status").textContent = `Tamanho dos monstros: ${Math.round(f * 100)}% do padrão (≈ ${Math.round(f * 1.2 * 10) / 10}× a carta).`; };
   document.getElementById("btn-smaller").addEventListener("click", () => sizeMsg(AR3D.setSize(AR3D.getSize() / 1.15)));
   document.getElementById("btn-bigger").addEventListener("click", () => sizeMsg(AR3D.setSize(AR3D.getSize() * 1.15)));
