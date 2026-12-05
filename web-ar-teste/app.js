@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.22");
+const vision = new Worker("vision-worker.js?v=1.23");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -548,10 +548,11 @@ function onFoundCard(m) {
     return;
   }
   t.goneN = 0;
+  if (f.ambiguous) { t.posPend = null; t.posN = 0; return; }       // pilha/mancha quase quadrada: o ATK/DEF dela não vale (vale o da carta de cima, lido na identificação)
   const p = f.def ? "DEF" : "ATK";
   if (p === t.pos) { t.posPend = null; t.posN = 0; return; }
   if (p === t.posPend) t.posN++; else { t.posPend = p; t.posN = 1; }
-  if (t.posN < POS_CONFIRM) return;
+  if (t.posN < (t.pile ? 3 * POS_CONFIRM : POS_CONFIRM)) return;      // pilha de Xyz: a mancha alargada pelos materiais parece carta deitada; mudar de posição exige o triplo de leituras
   t.pos = p; t.posPend = null; t.posN = 0;
   AR3D.setPosition(k, p);
   vision.postMessage({ type: "reanchor", k });                 // a carta girou: o molde antigo não serve mais
@@ -569,7 +570,7 @@ const idState = {};                 // zona -> { tries, timer }
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.22")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.23")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -586,6 +587,7 @@ function onIdentified(m) {
   if (!st) return;                                             // a carta saiu enquanto identificava
   if (m.error) console.warn("identificação:", m.error);
   track[k].fx = m.byCard && m.found ? [m.found.gk, m.found.gr] : null;
+  track[k].pile = !!(m.found && m.found.pile);
   if (m.byCard && m.found) AR3D.setAnchor(k, [m.found.gk, m.found.gr]);   // o monstro fica em cima da carta
   const id = idState[k] || (idState[k] = { tries: 0 }), r = m;
   if (m.ok && m.best) {
@@ -597,7 +599,7 @@ function onIdentified(m) {
     if (m.ok && !same) { id.reid = false; id.busy = false; }      // outra carta reconhecida: segue o fluxo normal e troca o monstro
     else { if (same || ++id.tries >= 3) { id.busy = false; id.reid = false; id.tries = 0; } else id.timer = setTimeout(() => identifyZone(k), 150); return; }   // igual ou não reconheceu: mantém o monstro que já está
   }
-  const pos = PENDULUM.has(k) ? "ATK" : m.found ? (m.found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada
+  const pos = PENDULUM.has(k) ? "ATK" : m.found && !m.found.ambiguous ? (m.found.def ? "DEF" : "ATK") : st;   // a carta achada diz melhor se está deitada
   track[k].pos = pos; track[k].posPend = null; track[k].posN = 0;
   if (m.ok && PENDULUM.has(k) && !isPendulumCard(r.best.passcode)) {
     track[k].card = r.best;

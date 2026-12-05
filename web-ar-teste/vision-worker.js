@@ -249,6 +249,9 @@ function findCardAt(k) {
   // achava a carta da vizinha e a MESMA carta virava 2 monstros (print do Poco: 2 Big Jaws). A carta vizinha ainda conta
   // como "casa ocupada" (não tira monstro), mas não identifica/invoca aqui.
   if (f) f.own = Math.abs(f.gk - z.k) <= 0.5 && Math.abs(f.gr - z.rr) <= 0.5;
+  // Pilha (Xyz: carta de cima + materiais de lado) ou mancha da diferença: quase quadrada (> 1,32 de lado longo/curto não é carta sozinha
+  // 86/59 = 1,46), então a direção do lado longo — e o ATK/DEF dela — não vale. O topo da pilha é lido na identificação.
+  if (f) f.ambiguous = f.l / f.s < 1.32;
   if (f) lastFound[k] = f;
   return f;
 }
@@ -281,8 +284,36 @@ function identify(msg) {
   // Carta deitada (DEF): de que lado está o TOPO dela? A arte só casa com o recorte na orientação certa; testa o recorte
   // como está (topo = −ul) e girado 180° (topo = +ul). Só acrescenta: o recorte normal continua o mesmo de antes, e o girado
   // só vira a identificação se o normal não identificou (carta deitada para o outro lado ficava sem nome).
+  // PILHA (Xyz: só a carta de CIMA importa; os materiais ficam de lado/por baixo e alargam a mancha): a borda e a mancha da
+  // diferença não dão a carta de cima. Procura a arte da carta nominal (59 × 86) em volta do centro da mancha, em pé (ATK) e
+  // deitada nos dois sentidos (DEF), com pequenos deslocamentos; a primeira que o índice reconhece é a carta de cima.
+  let pile = null;
+  if (cardIndex && !(goodArt(r) || good(r)) && !msg.noPile) {
+    const z = reg.zones[k];
+    let c0 = found && { gk: found.gk, gr: found.gr, th: found.th };
+    if (!c0 && refTop[k]) try { const d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], /^EXTRA_MZ_/.test(k) ? EXTRA_SIZE_TOL : 1); if (d && Math.hypot((d.gk - z.k) * PITCH_MM[0], (d.gr - z.rr) * PITCH_MM[1]) < 40) c0 = { gk: d.gk, gr: d.gr, th: d.th }; } catch (e) { console.error(e); }
+    if (!c0) c0 = { gk: z.k, gr: z.rr, th: 0 };
+    const th0 = c0.th || 0, shifts = [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]];
+    let bestP = null;
+    search: for (const ori of [Math.PI / 2, th0, th0 + Math.PI]) for (const [a, b] of shifts) {
+      const card = { gk: c0.gk + a / PITCH_MM[0], gr: c0.gr + b / PITCH_MM[1], th: ori, s: 59, l: 86, def: Math.abs(Math.cos(ori)) > Math.abs(Math.sin(ori)), pile: true };
+      let x = null; try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, card, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
+      if (x && (!bestP || x.best.score > bestP.x.best.score)) bestP = { x, card };
+      if (goodArt(x)) break search;
+    }
+    if (bestP && goodArt(bestP.x)) { pile = bestP.card; r = bestP.x; }
+  }
+  // Mancha "deitada" mas a carta de CIMA está em pé (pilha Xyz com materiais de lado alarga a mancha): se a arte da MESMA carta
+  // também casa em pé em volta do centro, é ATK. Uma carta realmente deitada só casa em pé com ~0 pontos.
+  if (cardIndex && found && found.def && !pile && (goodArt(r) || good(r)) && r.best) {
+    for (const [a, b] of [[0, 0], [7, 0], [-7, 0], [0, 7], [0, -7]]) {
+      const card = { gk: found.gk + a / PITCH_MM[0], gr: found.gr + b / PITCH_MM[1], th: Math.PI / 2, s: 59, l: 86, def: false, pile: true };
+      let x = null; try { x = identifyCardArt(cardIndex, hi, cardQuad(lastHg, card, 1.0).map(([u, v]) => [u * s, v * s])); } catch (e) { console.error(e); }
+      if (goodArt(x) && x.best.passcode === r.best.passcode) { pile = card; r = x; break; }
+    }
+  }
   let topDir = null;
-  if (cardIndex && found && found.def) {
+  if (cardIndex && found && found.def && !pile) {
     const artBest = (card) => {
       let b = null;
       for (const c of cardVariants(card)) {
@@ -316,11 +347,12 @@ function identify(msg) {
     }
   } catch (e) { console.error(e); }
   hi.delete();
-  const byCard = !!found && (goodArt(r) || good(r));
-  if (byCard) anchorCard(k, found);
+  const foundOut = pile || found;
+  const byCard = !!foundOut && (goodArt(r) || good(r));
+  if (byCard) anchorCard(k, foundOut);
   const ok = byCard || (good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
   return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
-    found: found ? { gk: found.gk, gr: found.gr, def: found.def } : null, topDir, topScores,
+    found: foundOut ? { gk: foundOut.gk, gr: foundOut.gr, def: foundOut.def, pile: !!pile, ambiguous: !pile && !!foundOut.ambiguous } : null, topDir, topScores,
     near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg };
 }
 
