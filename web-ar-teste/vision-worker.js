@@ -98,6 +98,19 @@ function flowStep(gray, W, H, Hgyro) {
     try { p0 = p0.concat(goodCorners(prevGray, field, 80).filter(inside)); } catch (e) { /* campo fora da tela */ }
     f = run(p0);
   }
+  // Reserva pelo CHÃO: o tapete está em cima do chão (mesmo plano). Sem pontos do tapete (celular apontando para outro lado, mão,
+  // muito inclinado: 22h44_1, 2,7 s e 5 s com a pose congelada e a grade parada enquanto o celular andava), segue cantos de
+  // QUALQUER parte da imagem e aplica o movimento do plano dominante à pose. A pose assim NÃO é confiável para ler casas
+  // (inliers = 0, zone-logic pula) e o ORB continua a cada quadro até achar o tapete de novo (`floor`).
+  if (!f && !reg.virtual) {
+    try {
+      const out = new cv.Mat(); cv.goodFeaturesToTrack(prevGray, out, 160, 0.01, 10);
+      const pts = []; for (let i = 0; i < out.rows; i++) { const x = out.data32F[2 * i], y = out.data32F[2 * i + 1]; if (inside([x, y])) pts.push([x, y]); }
+      out.delete();
+      const g = flowTrack(prevGray, gray, pts, Hgyro ? pts.map((p) => apH(Hgyro, p)) : null, 0.4, 25);
+      if (g) { T.floorN = (T.floorN || 0) + 1; return { H: mul3(g.H, lastHtrack), inliers: 0, flow: true, floor: true, pending: null }; }
+    } catch (e) { console.error(e); }
+  }
   if (!f) return null;
   return { H: mul3(f.H, lastHtrack), inliers: f.inliers, flow: true, pending: null };
 }
@@ -105,6 +118,7 @@ function flowStep(gray, W, H, Hgyro) {
 // entortado para a posição estimada agora e o fluxo óptico mede quanto ainda falta. Mesma perspectiva dos dois
 // lados, então o fluxo acha bem; a correção é absoluta (não acumula).
 let refGray = null, failN = 0, lastZn = null;
+const CONSEC_MAX = 12; let consecRun = 0;
 const REF_EVERY = 3, REF_MAX_PX = 60;
 // Correlação (ZNCC) entre o cadastro entortado pela pose H e o quadro atual, em 1/4 do tamanho (barato).
 // Medido no Poco (v1.14.2): pose certa 85–91%, grade no lugar errado 3%.
@@ -153,7 +167,7 @@ function freeBlocks() { if (blkRef) { for (const b of blkRef.blocks) b.t.delete(
 // Tudo em METADE da resolução (custo ~1/3; a correção só precisa de 1–2 px do quadro inteiro, a grade tem ~60 px por casa).
 const BLK_S = [0.5, 0, 0, 0, 0.5, 0, 0, 0, 1], BLK_SI = [2, 0, 0, 0, 2, 0, 0, 0, 1];
 function buildBlocks() {
-  freeBlocks(); if (!refGray) return;
+  freeBlocks(); consecRun = 0; if (!refGray) return;
   const sm = new cv.Mat(); cv.resize(refGray, sm, new cv.Size(refGray.cols >> 1, refGray.rows >> 1), 0, 0, cv.INTER_AREA);
   const W = sm.cols, H = sm.rows, B = (Math.round(W * 0.08) >> 1) << 1, S = Math.round(W * 0.07), step = Math.round(W * 0.10);
   const blur = new cv.Mat(); cv.GaussianBlur(sm, blur, new cv.Size(0, 0), 1.0, 1.0); sm.delete();
@@ -248,16 +262,26 @@ function proposeTracking(m, gray, Hgyro) {
   // decide na RELOCALIZAÇÃO (abaixo), onde a pose candidata não tem histórico.
   if (r && !reg.virtual && frameN % REF_EVERY === 0) lastZn = znOf(gray, r.H);
   T.flow = performance.now() - t0; T.orb = 0; t0 = performance.now();
-  if (r) failN = 0; else failN++;
+  if (r && !r.floor) failN = 0; else failN++;
   // ORB é caro no celular: a cada ORB_EVERY quadros, ou a cada 4 enquanto estiver perdido
   let reloc = false;
-  if (!r || frameN % ORB_EVERY === 0) {                 // perdido: ORB em TODO quadro (antes 1 a cada 4 + 5 confirmações = 4 s com a grade no lugar errado)
+  if (!r || r.floor || frameN % ORB_EVERY === 0) {      // perdido (ou só pelo chão): ORB em TODO quadro (antes 1 a cada 4 + 5 confirmações = 4 s com a grade no lugar errado)
     const o = trackFrame(tracker, m, failN > 0 ? 1 : 0);
-    if (o && (!r || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) { reloc = !r; r = reloc ? o : { ...o, H: stepToward(r.H, o.H) }; }   // posição absoluta corrige a deriva (aos poucos)
+    if (o && (!r || (r.floor && o.inliers >= RELOC_INLIERS) || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) { reloc = !r || r.floor; r = reloc ? o : { ...o, H: stepToward(r.H, o.H) }; }   // posição absoluta corrige a deriva (aos poucos)
     else if (o) acceptKey(tracker, o, false);
     T.orb = performance.now() - t0;
   }
   if (r && lastHtrack && !r.flow && r.inliers < WEAK_INLIERS && cornerMove(r.H, lastHtrack) < HOLD_PX) { acceptKey(tracker, r, false); r = null; }
+  // Perdido e sem casar com o cadastro: acompanha o movimento QUADRO A QUADRO (ORB entre dois quadros seguidos, plano dominante).
+  // A pose anda com o celular em vez de ficar congelada (22h44_1: 2,7 s e 5 s parada com a grade no lugar errado). Pose NÃO
+  // confiável (inliers 0): as casas não são lidas; o ORB com o cadastro continua tentando a cada quadro.
+  // Limite de 12 quadros seguidos: o plano dominante entre dois quadros pode ser cadeira/parede e o erro soma (80046 saiu do tapete).
+  const hadReal = !!r && !r.floor;
+  if (!r && lastHtrack && tracker && tracker.consec && consecRun < CONSEC_MAX) {
+    const Hc = mul3(tracker.consec.H, lastHtrack);
+    if (poseOk(Hc)) { r = { H: Hc, inliers: 0, flow: true, floor: true, pending: null }; T.consecN = (T.consecN || 0) + 1; consecRun++; }
+  }
+  if (hadReal) consecRun = 0;
   // Posição ABSOLUTA (ORB contra o cadastro/quadros-chave) de quem estava perdido vale sozinha, sem a comparação com a
   // pose antiga (que já não vale nada): basta ser um tapete plausível (poseOk) e ter pontos suficientes.
   if (r && reloc && !reg.virtual) { const z = znOf(gray, r.H); if (z != null) lastZn = z; if (z != null && z < ZN_OK) { acceptKey(tracker, r, false); r = null; reloc = false; } }
@@ -290,8 +314,8 @@ function onFrame(msg) {
   T.track = performance.now() - t0; t0 = performance.now();
   if (!prop) { m.delete(); gray.delete(); return { ok: false }; }
   const zones = zonesFor(prop.r.H), obs = {}, mot = {}, patches = {};
-  const gains = [];
-  for (const [k, z] of Object.entries(zones)) {
+  const gains = [], untrusted = !!(prop.r.held || prop.r.floor);   // pose não medida (parada) ou só pelo chão: as casas não são lidas e nada do histórico muda
+  if (!untrusted) for (const [k, z] of Object.entries(zones)) {
     if (!zoneActive[k] || !zoneVisible(z, m.cols, m.rows)) continue;         // fora da imagem / Zona Extra sem referência: sem leitura (o app mantém o estado)
     patches[k] = zonePatch(m, z.quad); gains.push(bandGain(patches[k], empty[k]));
   }
@@ -307,12 +331,12 @@ function onFrame(msg) {
   // Muitas casas diferentes que ficam IGUAIS em quadros seguidos não são borrão (borrão muda de um quadro para o outro): são a mesa
   // de verdade (cartas postas de uma vez, luz mudando). Sem isto, mais de 6 casas novas de uma vez nunca eram aceitas.
   const diffPrev = Object.keys(obs).filter((k) => obs[k] !== (k in prevRaw ? prevRaw[k] : undefined)).length;
-  stableN = diffPrev <= 2 ? stableN + 1 : 0; prevRaw = { ...obs };
-  const rejected = changing > MAX_SIMULTANEOUS && stableN < STABLE_ACCEPT;
+  if (!untrusted) { stableN = diffPrev <= 2 ? stableN + 1 : 0; prevRaw = { ...obs }; }
+  const rejected = !untrusted && changing > MAX_SIMULTANEOUS && stableN < STABLE_ACCEPT;
   acceptKey(tracker, prop.r, !rejected);
   if (!rejected) Object.assign(lastObsOK, obs);
   if (!rejected) for (const k of Object.keys(obs)) { mot[k] = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k]; }
-  for (const k of Object.keys(lastPatch)) if (!(k in obs)) delete lastPatch[k];   // casa que saiu da imagem: volta sem "movimento" antigo
+  if (!untrusted) for (const k of Object.keys(lastPatch)) if (!(k in obs)) delete lastPatch[k];   // casa que saiu da imagem: volta sem "movimento" antigo
   T.zones = performance.now() - t0;
   lastHtrack = prop.r.Htrack; lastHg = mul3(prop.r.H, reg.H);
   if (lastLo) lastLo.delete(); lastLo = m;
@@ -499,7 +523,7 @@ function register(msg) {
   buildRegPts();
   if (prevGray) prevGray.delete(); prevGray = new cv.Mat(); cv.cvtColor(m, prevGray, cv.COLOR_RGBA2GRAY);
   if (refGray) refGray.delete(); refGray = prevGray.clone();
-  freeBlocks();
+  freeBlocks(); consecRun = 0;
   if (refSmall) refSmall.delete(); refSmall = new cv.Mat(); cv.resize(refGray, refSmall, new cv.Size(refGray.cols >> 2, refGray.rows >> 2), 0, 0, cv.INTER_AREA);
   shape0 = null; if (!reg.virtual) { const s = shapeOf([1, 0, 0, 0, 1, 0, 0, 0, 1], m.cols, m.rows); shape0 = { ...s, W: m.cols, H: m.rows }; }
   if (lastLo) lastLo.delete(); lastLo = m;

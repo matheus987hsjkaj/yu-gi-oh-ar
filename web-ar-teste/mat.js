@@ -593,8 +593,15 @@ function makeTracker(rgba, opts) {
   if (opts && opts.center) { try { makeSynthKeys(tr, rgba, opts.hfov || 68, opts.center); } catch (e) { console.error("vistas sintéticas", e); } }
   return tr;
 }
+// Quadro anterior (só descritores) para casar QUADRO COM QUADRO quando perdido: a vista quase não muda entre dois quadros seguidos
+// mesmo num giro de 50° em meio segundo, e o ORB casa isso fácil (casar com o cadastro, de outro ângulo, não: 6–27 pontos
+// bons mesmo com SIFT, 22h44_1). Devolve em tr.consec { H (anterior -> atual, pixels), inliers } ou null.
 function trackFrame(tr, rgba, maxSyn) {
   const cur = describe(tr, rgba);
+  tr.consec = null;
+  if (maxSyn && tr.last) { try { const r = matchH(tr, tr.last, cur); if (r && r.inliers >= 30) tr.consec = r; } catch (e) { console.error(e); } }
+  if (tr.last) { tr.last.des.delete(); tr.last = null; }
+  if (maxSyn) tr.last = { des: cur.des.clone(), pts: cur.pts };
   let best = null;
   const tryKey = (key) => {
     const r = matchH(tr, key, cur); if (!r) return;
@@ -622,13 +629,13 @@ function acceptKey(tr, res, ok) {
   else res.pending.des.delete();
   res.pending = null;
 }
-function freeTracker(tr) { tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); for (const k of tr.syn || []) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
+function freeTracker(tr) { if (tr.last) tr.last.des.delete(); tr.ref.des.delete(); for (const k of tr.keys) k.des.delete(); for (const k of tr.syn || []) k.des.delete(); tr.orb.delete(); tr.matcher.delete(); }
 
 // ---------------------------------------------------------------- rastreio por fluxo óptico (Lucas-Kanade)
 // Segue de um quadro para o seguinte os pontos dados (cantos das molduras + cantos fortes do tapete). p1init: onde
 // eles devem estar (previsão do giroscópio), para giros rápidos. Conferência ida e volta: só ficam os pontos que,
 // seguidos de volta, caem a menos de 1 px de onde saíram. Devolve { H (anterior -> atual), inliers, usados } ou null.
-function flowTrack(prevGray, gray, p0, p1init) {
+function flowTrack(prevGray, gray, p0, p1init, minFrac, minInl) {
   const n = p0.length; if (n < 8) return null;
   const a = cv.matFromArray(n, 1, cv.CV_32FC2, p0.flat()), b = cv.matFromArray(n, 1, cv.CV_32FC2, (p1init || p0).flat());
   const back = cv.matFromArray(n, 1, cv.CV_32FC2, p0.flat());
@@ -651,7 +658,7 @@ function flowTrack(prevGray, gray, p0, p1init) {
   const H = Hm.empty() ? null : Array.from(Hm.data64F);
   [S, Dm, mask, Hm].forEach((x) => x.delete());
   // grade torta aceita é pior que nenhuma: exige muitos pontos concordando (≥ 20 e ≥ 60% dos que sobraram)
-  return H && inl >= 20 && inl >= 0.6 * m ? { H, inliers: inl, used: m } : null;
+  return H && inl >= (minInl || 20) && inl >= (minFrac || 0.6) * m ? { H, inliers: inl, used: m } : null;
 }
 /** Cantos fortes (cinza) dentro de um polígono (pixels), para o fluxo óptico. */
 function goodCorners(gray, poly, max) {
