@@ -141,7 +141,8 @@ class Tracker(refGray: Mat) {
      */
     fun correct(abs: Absolute, hThen: Mat?, current: Mat): Double {
         val now = h
-        if (now == null || hThen == null) {
+        if (now != null && hThen == null) return -1.0
+        if (now == null) {
             // perdido: parte da pose do ORB e confirma pelo fluxo no próximo quadro
             h?.release(); h = abs.h.clone(); inliers = abs.inliers
             refPts.clear(); curPts.clear(); refill(current)

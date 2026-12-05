@@ -63,6 +63,7 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * Protótipo nativo (sem monstros): câmera Camera2 -> rastreio OpenCV -> o MESMO quadro é desenhado com a grade.
@@ -294,7 +295,9 @@ class NativeArActivity : AppCompatActivity(), SurfaceHolder.Callback {
         draw(rgba, hm)
         val end = SystemClock.elapsedRealtimeNanos()
         val total = (end - t0) / 1e6
-        val latency = if (realtimeClock) (end - ts) / 1e6 else -1.0
+        val lat = (end - ts) / 1e6
+        if (realtimeClock && (lat < 0 || lat > 2000)) realtimeClock = false
+        val latency = if (realtimeClock) lat else -1.0
         procSum += total; latSum += latency; drawCount++
         record(ts, end, proc, total, latency, ok, tk, hm)
         if (end - statT > 1_000_000_000L) {
@@ -302,8 +305,8 @@ class NativeArActivity : AppCompatActivity(), SurfaceHolder.Callback {
             if (statT != 0L) {
                 statText = "$camInfo · ${"%.1f".format(drawCount / secs)} quadros/s · ${"%.0f".format(procSum / max(1, drawCount))} ms" +
                     (if (realtimeClock) " · câmera→desenho ${"%.0f".format(latSum / max(1, drawCount))} ms" else " · relógio da câmera não comparável") +
-                    (if (tk == null) " · toque em Congelar" else " · pontos ${tk.inliers} · perdas $lostCount · ORB $orbRuns (${"%.1f".format(lastCorr)} px)")
-                Log.i(TAG, statText)
+                    (if (tk == null) "\ntoque em Congelar" else "\npontos ${tk.inliers} · perdas $lostCount · ORB $orbRuns (${"%.1f".format(lastCorr)} px)")
+                Log.i(TAG, statText.replace("\n", " · "))
             }
             statT = end; drawCount = 0; procSum = 0.0; latSum = 0.0
         }
@@ -349,9 +352,10 @@ class NativeArActivity : AppCompatActivity(), SurfaceHolder.Callback {
         val holder = surface.holder
         val c: Canvas = (if (Build.VERSION.SDK_INT >= 26) holder.lockHardwareCanvas() else holder.lockCanvas()) ?: return
         try {
-            val s = max(c.width / bmp!!.width.toFloat(), c.height / bmp.height.toFloat())
+            val s = min(c.width / bmp!!.width.toFloat(), c.height / bmp.height.toFloat())
             val w = bmp.width * s; val h = bmp.height * s
             dst.set((c.width - w) / 2, (c.height - h) / 2, (c.width + w) / 2, (c.height + h) / 2)
+            c.drawColor(Color.BLACK)
             c.drawBitmap(bmp, null as Rect?, dst, null)
             fun sx(p: Point) = dst.left + (p.x * s).toFloat()
             fun sy(p: Point) = dst.top + (p.y * s).toFloat()
@@ -365,10 +369,10 @@ class NativeArActivity : AppCompatActivity(), SurfaceHolder.Callback {
             if (frozen != null) {
                 for (p in taps) c.drawCircle(sx(p), sy(p), 14f, dot)
                 val names = listOf("cima-esquerda", "cima-direita", "baixo-direita", "baixo-esquerda")
-                c.drawText("Toque o canto ${names[taps.size.coerceAtMost(3)]} das suas duas fileiras (${taps.size}/4)", 30f, 110f, label)
+                c.drawText("Toque o canto ${names[taps.size.coerceAtMost(3)]} das suas duas fileiras (${taps.size}/4)", 30f, 150f, label)
             }
-            c.drawText(statText, 30f, 60f, label)
-            if (tracker != null && hm == null) c.drawText("Rastreio perdido: aponte para o campo", 30f, 110f, label)
+            statText.split("\n").forEachIndexed { i, t -> c.drawText(t, 30f, 55f + i * 40f, label) }
+            if (tracker != null && hm == null) c.drawText("Rastreio perdido: aponte para o campo", 30f, 150f, label)
         } finally { holder.unlockCanvasAndPost(c) }
     }
 
