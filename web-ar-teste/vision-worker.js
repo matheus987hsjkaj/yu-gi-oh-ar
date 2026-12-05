@@ -141,6 +141,74 @@ function refAlign(gray, Htrack) {
   const Hn = mul3(f.H, Htrack);
   return cornerMove(Hn, Htrack) < REF_MAX_PX ? { H: Hn, inliers: f.inliers } : null;
 }
+
+// Correção por BLOCOS contra a deriva (diagnóstico 22h09: a grade ficou 25–60 px fora do tapete com zn 0,8–0,9 e 100+ pontos de
+// fluxo; a correlação mediana de blocos do cadastro com o quadro era 0,02–0,2 e passa a 0,84–0,94 depois desta correção).
+// O quadro atual é entortado de volta para o espaço do cadastro; blocos com textura do cadastro são procurados (ZNCC) em volta
+// da posição atual; uma homografia RANSAC dos deslocamentos corrige a pose. Só vale se a correlação mediana dos blocos sobe.
+const BLK_EVERY = 6, BLK_EVERY_OK = 15, BLK_OK = 0.85, BLK_MIN_INL = 10, BLK_GAIN = 0.03, BLK_MAX_PX = 80;
+let blkRef = null, blkNext = 0;                                   // { W, H, B, S, blocks: [{ x, y, t: Mat }] } (blocos do cadastro, já suavizados)
+function freeBlocks() { if (blkRef) { for (const b of blkRef.blocks) b.t.delete(); blkRef = null; } }
+function buildBlocks() {
+  freeBlocks(); if (!refGray) return;
+  const W = refGray.cols, H = refGray.rows, B = (Math.round(W * 0.08) >> 1) << 1, S = Math.round(W * 0.045), step = Math.round(W * 0.12);
+  const blur = new cv.Mat(); cv.GaussianBlur(refGray, blur, new cv.Size(0, 0), 1.5, 1.5);
+  const blocks = [];
+  for (let y = S + B / 2; y < H - S - B / 2; y += step) for (let x = S + B / 2; x < W - S - B / 2; x += step) {
+    const roi = blur.roi(new cv.Rect(x - B / 2, y - B / 2, B, B)), ms = new cv.Mat(), sd = new cv.Mat(); cv.meanStdDev(roi, ms, sd);
+    if (sd.data64F[0] >= 8) blocks.push({ x, y, t: roi.clone() });
+    roi.delete(); ms.delete(); sd.delete();
+  }
+  blur.delete(); blkRef = { W, H, B, S, blocks };
+}
+function blockRefine(gray, Htrack) {
+  if (!refGray || reg.virtual) return null;
+  if (!blkRef || blkRef.W !== refGray.cols || blkRef.H !== refGray.rows) buildBlocks();
+  if (!blkRef || blkRef.blocks.length < 8 || gray.cols !== blkRef.W || gray.rows !== blkRef.H) return null;
+  const { W, H, B, S, blocks } = blkRef, blur = new cv.Mat(), wf = new cv.Mat(), res = new cv.Mat();
+  const median = (a) => { const b = a.slice().sort((p, q) => p - q); return b.length ? b[b.length >> 1] : -1; };
+  const warpBack = (Hc) => { const Hi = cv.matFromArray(3, 3, cv.CV_64F, inv3(Hc)); cv.warpPerspective(blur, wf, Hi, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0)); Hi.delete(); };
+  const stdOf = (m) => { const a = new cv.Mat(), b = new cv.Mat(); cv.meanStdDev(m, a, b); const v = b.data64F[0]; a.delete(); b.delete(); return v; };
+  let Hc = Htrack, s0 = null, inl = 0;
+  try {
+    cv.GaussianBlur(gray, blur, new cv.Size(0, 0), 1.5, 1.5);
+    for (let it = 0; it < 2; it++) {
+      warpBack(Hc);
+      const src = [], dst = [], zero = [];
+      for (const b of blocks) {
+        const w = wf.roi(new cv.Rect(b.x - B / 2 - S, b.y - B / 2 - S, B + 2 * S, B + 2 * S));
+        if (stdOf(w) >= 4) {
+          cv.matchTemplate(w, b.t, res, cv.TM_CCOEFF_NORMED);
+          const mm = cv.minMaxLoc(res), z = res.data32F[S * res.cols + S];
+          if (Number.isFinite(z)) zero.push(z);
+          if (mm.maxVal >= 0.55) { src.push(b.x, b.y); dst.push(b.x + mm.maxLoc.x - S, b.y + mm.maxLoc.y - S); }
+        }
+        w.delete();
+      }
+      if (it === 0) { s0 = median(zero); if (s0 >= BLK_OK) return { aligned: true, s0 }; }   // já alinhada: nada a corrigir (e só 1 passada de custo)
+      if (src.length < 12) break;
+      const sM = cv.matFromArray(src.length / 2, 1, cv.CV_32FC2, src), dM = cv.matFromArray(dst.length / 2, 1, cv.CV_32FC2, dst), mask = new cv.Mat();
+      const Wm = cv.findHomography(sM, dM, cv.RANSAC, 3.0, mask);
+      inl = 0; for (let i = 0; i < mask.rows; i++) inl += mask.data[i] ? 1 : 0;
+      const ok = !Wm.empty(); const Wh = ok ? Array.from(Wm.data64F) : null;
+      Wm.delete(); sM.delete(); dM.delete(); mask.delete();
+      if (!ok || inl < BLK_MIN_INL) break;
+      Hc = mul3(Hc, Wh);
+    }
+    if (Hc === Htrack || inl < BLK_MIN_INL) return null;
+    // confere: correlação mediana dos blocos na posição nova (deslocamento zero) tem de ser maior que na antiga
+    warpBack(Hc);
+    const z1 = [];
+    for (const b of blocks) {
+      const w = wf.roi(new cv.Rect(b.x - B / 2, b.y - B / 2, B, B));
+      if (stdOf(w) >= 4) { cv.matchTemplate(w, b.t, res, cv.TM_CCOEFF_NORMED); const z = res.data32F[0]; if (Number.isFinite(z)) z1.push(z); }
+      w.delete();
+    }
+    const s1 = median(z1);
+    if (!(s1 > s0 + BLK_GAIN) || cornerMove(Hc, Htrack) > BLK_MAX_PX || !poseOk(Hc)) return null;
+    return { H: Hc, inliers: inl, s0, s1 };
+  } catch (e) { console.error(e); return null; } finally { blur.delete(); wf.delete(); res.delete(); }
+}
 function proposeTracking(m, gray, Hgyro) {
   if (fixedCam) {
     const Ht = lastHtrack || I3;
@@ -153,6 +221,12 @@ function proposeTracking(m, gray, Hgyro) {
   if ((!r || frameN % REF_EVERY === 0) && (r || lastHtrack)) {
     const a = refAlign(gray, r ? r.H : Hgyro ? mul3(Hgyro, lastHtrack) : lastHtrack);
     if (a) { r = { H: a.H, inliers: a.inliers, flow: true, pending: null }; T.ref = (T.ref || 0) + 1; }
+  }
+  if (r && !reg.virtual && frameN >= blkNext) {
+    const t1 = performance.now(), b = blockRefine(gray, r.H);
+    T.blkMs = performance.now() - t1; T.blkN = (T.blkN || 0) + 1;
+    blkNext = frameN + (b && b.aligned ? BLK_EVERY_OK : BLK_EVERY);
+    if (b && !b.aligned) { r = { ...r, H: b.H }; T.blk = (T.blk || 0) + 1; T.blkS = [b.s0, b.s1]; }
   }
   // Ajuste (correlação com o cadastro) a cada REF_EVERY quadros: só medido/mostrado. Usá-lo para descartar a pose do
   // fluxo piorou a oclusão no banco (mão cobrindo = ajuste baixo com a pose certa: erro máx 19 -> 52 mm); ele só
@@ -403,6 +477,7 @@ function register(msg) {
   buildRegPts();
   if (prevGray) prevGray.delete(); prevGray = new cv.Mat(); cv.cvtColor(m, prevGray, cv.COLOR_RGBA2GRAY);
   if (refGray) refGray.delete(); refGray = prevGray.clone();
+  freeBlocks();
   if (refSmall) refSmall.delete(); refSmall = new cv.Mat(); cv.resize(refGray, refSmall, new cv.Size(refGray.cols >> 2, refGray.rows >> 2), 0, 0, cv.INTER_AREA);
   shape0 = null; if (!reg.virtual) { const s = shapeOf([1, 0, 0, 0, 1, 0, 0, 0, 1], m.cols, m.rows); shape0 = { ...s, W: m.cols, H: m.rows }; }
   if (lastLo) lastLo.delete(); lastLo = m;

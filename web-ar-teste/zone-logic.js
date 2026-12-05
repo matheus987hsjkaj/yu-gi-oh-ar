@@ -46,7 +46,7 @@ var ZoneLogic = (function () {
   }
   /** Carta trocada/empilhada sobre uma casa que continua ocupada: mão/cartas mexendo (mot alto) e depois parado de novo = identifica outra vez. */
   function reidStep(t, now, still, STILL_MAX) {
-    if (t.mot >= 3 * STILL_MAX) { t.handSeen = now; return false; }
+    if (t.mot >= 1.6 * STILL_MAX) { t.handSeen = now; return false; }   // 1,6× (era 3×): pôr uma carta em cima (Xyz) dá movimento 30–37 < 42 e nunca disparava (22h08: Crystal Shark ficou no lugar do Xyz)
     if (t.handSeen && t.mot < STILL_MAX) {
       const dt = now - t.handSeen; if (dt > 5000) { t.handSeen = 0; return false; }
       if (dt >= 400 && still) { t.handSeen = 0; return true; }
