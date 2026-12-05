@@ -106,7 +106,8 @@ class WebArActivity : AppCompatActivity() {
             text = "AR nativo"; isAllCaps = false; alpha = 0.75f
             setOnClickListener { startActivity(Intent(this@WebArActivity, NativeArActivity::class.java)) }
         }
-        root.addView(nativeAr, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        // abaixo do botão "Câmeras", para não cobrir os botões da página
+        root.addView(nativeAr, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply { topMargin = (56 * resources.displayMetrics.density).toInt() })
         setContentView(root)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
