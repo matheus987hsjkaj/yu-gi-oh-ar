@@ -363,7 +363,8 @@ function proposeTracking(m, gray, Hgyro) {
       const t = trackCard(m, Hg, c.fk, c.fr, c.tpl);
       if (t.score >= 0.6) { dk += t.gk - c.fk; dr += t.gr - c.fr; n++; }
     }
-    if (n) { const lim = (v) => Math.max(-0.25, Math.min(0.25, v)); gOff = [gOff[0] + 0.7 * lim(dk / n), gOff[1] + 0.7 * lim(dr / n)]; }
+    if (n) { const lim = (v) => Math.max(-0.25, Math.min(0.25, v)); const tot = (v) => Math.max(-0.5, Math.min(0.5, v));       // correção por cartas é ajuste fino: nunca mais que meia casa
+      gOff = [tot(gOff[0] + 0.7 * lim(dk / n)), tot(gOff[1] + 0.7 * lim(dr / n))]; }
   }
   r.H = corrected(r.Htrack);
   T.corrRaw = Math.round(corrRaw); T.corrUsed = Math.round(corrUsed);
@@ -416,6 +417,8 @@ function onFrame(msg) {
 const refTop = {}, refFrame = {};
 const EXTRA_SIZE_TOL = 1.35;
 const PILE_BUDGET_MS = 300;   // busca da carta de cima de uma pilha: tempo máximo extra por identificação (roda no worker "id": não para o rastreio)   // medido: carta deitada na Zona Extra = 68×76 mm pela diferença (20h46); ver findCardAt
+let thumbs = [];
+const THUMB_OK = 0.55, THUMB_VOTE = 0.52, ID_VOTE_MIN_W = 8;   // 8 = ID_VOTE_MIN do app.js
 function findCardAt(k) {
   if (!lastLo || !lastHg) return null;
   const z = reg.zones[k]; let f = null;
@@ -470,7 +473,7 @@ function idPrep(msg) {
     if (!c0 && refTop[k]) try { const d = findCardByDiff(lastLo, lastHg, z.k, z.rr, refTop[k], /^EXTRA_MZ_/.test(k) ? EXTRA_SIZE_TOL : 1); if (d && Math.hypot((d.gk - z.k) * PITCH_MM[0], (d.gr - z.rr) * PITCH_MM[1]) < 40) c0 = { gk: d.gk, gr: d.gr, th: d.th }; } catch (e) { console.error(e); }
     if (!c0) c0 = { gk: z.k, gr: z.rr, th: 0 };
   }
-  return { k, Hg: lastHg.slice(), loW: lastLo.cols, pitch: PITCH_MM.slice(), f0, found, c0, pile: !!msg.pile, dbg: !!msg.dbg,
+  return { k, zone: [z.k, z.rr], Hg: lastHg.slice(), loW: lastLo.cols, pitch: PITCH_MM.slice(), f0, found, c0, pile: !!msg.pile, dbg: !!msg.dbg,
     zoneQuad: zonesFor(mul3(lastHg, inv3(reg.H)))[k].quad };
 }
 function identifyRun(job, hi) {
@@ -538,6 +541,19 @@ function identifyRun(job, hi) {
     }
     if (goodArt(b)) { r = b; topScores = { sF: Math.round(b.best.score) }; }
   }
+  // Arte que o ORB não pega: miniatura de cor (ver thumbMatch). >= THUMB_OK reconhece; >= THUMB_VOTE vale como voto (2 seguidos).
+  // Medido nas gravações de 05/12: Drake Shark 0,48–0,86; qualquer outra casa ≤ 0,46.
+  let byThumb = null, thumbC = null;
+  if (thumbs.length && /^(MONSTER_|EXTRA_MZ_)/.test(k) && !(goodArt(r) || good(r))) {
+    const z = job.zone; let x = null;
+    try { x = thumbMatch(thumbs, hi, lastHg, z[0], z[1], s); } catch (e) { console.error(e); }
+    if (x) thumbC = Math.round(x.c * 100) / 100;
+    if (x && x.c >= THUMB_VOTE) {
+      const sure = x.c >= THUMB_OK;
+      r = { best: { passcode: x.t.passcode, name: x.t.name, score: sure ? ID_ART_MIN : ID_VOTE_MIN_W }, second: { score: 0 } };
+      byThumb = { card: x.card, sure };   // carta completa (th, s, l): a âncora precisa dela
+    }
+  }
   // Só no diagnóstico: o que a identificação "viu" (recorte cinza da casa em alta resolução) e a carta achada, própria ou da vizinha.
   let dbg = null;
   if (job.dbg) try {
@@ -553,11 +569,11 @@ function identifyRun(job, hi) {
       roi.delete(); g.delete(); sm.delete();
     }
   } catch (e) { console.error(e); }
-  const foundOut = pile || found;
-  const byCard = !!foundOut && (goodArt(r) || good(r));
-  const ok = byCard || (good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
+  const foundOut = byThumb ? { ...byThumb.card, pile: true } : pile || found;
+  const byCard = !!foundOut && (byThumb ? byThumb.sure : goodArt(r) || good(r));
+  const ok = byCard || (!byThumb && good(r) && !f0);           // carta achada mas da vizinha: não identifica por aqui
   return { k, ok, byCard, best: r && r.best ? { passcode: r.best.passcode, name: r.best.name, score: r.best.score } : null,
-    found: foundOut ? { gk: foundOut.gk, gr: foundOut.gr, def: foundOut.def, pile: !!pile, ambiguous: !pile && !!foundOut.ambiguous } : null, topDir, topScores,
+    found: foundOut ? { gk: foundOut.gk, gr: foundOut.gr, def: foundOut.def, pile: !!(pile || byThumb), ambiguous: !pile && !byThumb && !!foundOut.ambiguous } : null, topDir, topScores, thumb: thumbC,
     near: f0 ? { gk: f0.gk, gr: f0.gr, own: !!f0.own, def: f0.def } : null, dbg, anchor: byCard ? foundOut : null };
 }
 
@@ -572,6 +588,10 @@ function identify(msg) {
 async function init() {
   if (cv instanceof Promise) self.cv = await cv; else if (!cv.Mat) await new Promise((r) => (cv.onRuntimeInitialized = r));
   try { cardIndex = loadCardIndex(await (await fetch("cartas-indice.json" + VQ)).json()); } catch (e) { cardIndex = null; }
+  try {
+    const j = await (await fetch("cartas-miniaturas.json" + VQ)).json();
+    thumbs = j.cards.map((c) => ({ passcode: c.passcode, name: c.name, v: thumbNorm(Float32Array.from(atob(c.rgb), (ch) => ch.charCodeAt(0))) }));
+  } catch (e) { thumbs = []; console.error("miniaturas", e); }
   ready = true;
   return { hasIndex: !!cardIndex };
 }

@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.35");
+const vision = new Worker("vision-worker.js?v=1.36");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -373,7 +373,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.35&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.36&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -608,7 +608,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.35")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.36")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -624,7 +624,7 @@ async function identifyZone(k) {
   vision.postMessage({ type: "idPrep", k, pile, dbg });
 }
 function onIdentified(m) {
-  if (Diag.on) { Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found, near: m.near, topScores: m.topScores, crop: m.dbg || undefined }); if (m.dbg) Diag.crops++; }
+  if (Diag.on) { Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found, near: m.near, thumb: m.thumb, topScores: m.topScores, crop: m.dbg || undefined }); if (m.dbg) Diag.crops++; }
   const k = m.k, st = track[k] && track[k].state;
   if (!st) return;                                             // a carta saiu enquanto identificava
   if (m.error) console.warn("identificação:", m.error);

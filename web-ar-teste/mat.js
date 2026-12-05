@@ -962,6 +962,29 @@ function cardQuad(Hg, card, grow) {
     return applyH(Hg, card.gk + dx / PITCH_MM[0], card.gr + dz / PITCH_MM[1]);
   });
 }
+// Miniatura de cor: plano B para arte que o ORB não pega na câmera (Drake Shark: 0 pontos). Compara a cor (32 × 32, normalizada)
+// do recorte da arte na carta nominal (59 × 86) no centro da casa, nas 4 orientações e com pequenos deslocamentos.
+const THUMB = 32, THUMB_SHIFTS = [-6, -3, 0, 3, 6];
+function thumbNorm(rgb) { const n = rgb.length / 3, v = new Float32Array(rgb.length); for (let c = 0; c < 3; c++) { let m = 0; for (let i = 0; i < n; i++) m += rgb[i * 3 + c]; m /= n; for (let i = 0; i < n; i++) v[i * 3 + c] = rgb[i * 3 + c] - m; } let s = 0; for (const x of v) s += x * x; s = Math.sqrt(s) || 1; for (let i = 0; i < v.length; i++) v[i] /= s; return v; }
+/** thumbs: [{passcode, name, v}] → melhor { c (correlação -1..1), t, card } */
+function thumbMatch(thumbs, rgbaHi, Hg, gk, gr, s) {
+  let best = null;
+  const o = new cv.Mat(), t = new cv.Mat(), dst = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, 96, 0, 96, 96, 0, 96]);
+  for (const th of [Math.PI / 2, -Math.PI / 2, 0, Math.PI]) for (const dx of THUMB_SHIFTS) for (const dy of THUMB_SHIFTS) {
+    const card = { gk: gk + dx / PITCH_MM[0], gr: gr + dy / PITCH_MM[1], th, s: 59, l: 86, def: Math.abs(Math.cos(th)) > 0.5 };
+    const Q = cardQuad(Hg, card, 1.0).map(([u, v]) => [u * s, v * s]);
+    const u = cv.matFromArray(4, 1, cv.CV_32FC2, [0, 0, 1, 0, 1, 1, 0, 1]), q = cv.matFromArray(4, 1, cv.CV_32FC2, Q.flat()), m = cv.getPerspectiveTransform(u, q), h = Array.from(m.data64F);
+    const art = [[ART_BOX[0], ART_BOX[1]], [ART_BOX[2], ART_BOX[1]], [ART_BOX[2], ART_BOX[3]], [ART_BOX[0], ART_BOX[3]]].map(([x, y]) => applyH(h, x, y));
+    const a = cv.matFromArray(4, 1, cv.CV_32FC2, art.flat()), M = cv.getPerspectiveTransform(a, dst);
+    cv.warpPerspective(rgbaHi, o, M, new cv.Size(96, 96), cv.INTER_LINEAR); cv.resize(o, t, new cv.Size(THUMB, THUMB), 0, 0, cv.INTER_AREA);
+    const rgb = new Float32Array(THUMB * THUMB * 3); for (let i = 0; i < THUMB * THUMB; i++) for (let c = 0; c < 3; c++) rgb[i * 3 + c] = t.data[i * 4 + c];
+    [u, q, m, a, M].forEach((x) => x.delete());
+    const v = thumbNorm(rgb);
+    for (const th_ of thumbs) { let c = 0; for (let j = 0; j < v.length; j++) c += v[j] * th_.v[j]; if (!best || c > best.c) best = { c, t: th_, card }; }
+  }
+  [o, t, dst].forEach((x) => x.delete());
+  return best;
+}
 const TRK_PPM = 1;
 /** Guarda a aparência da carta (vista de cima) para segui-la nos próximos quadros. */
 function cardTemplate(rgba, Hg, card) {
@@ -1057,4 +1080,4 @@ function quadDeform(qa, qb) {
   return Math.max(Math.abs(aa / ab - 1), Math.abs(ratio(qa) / ratio(qb) - 1));
 }
 
-if (typeof module !== "undefined") module.exports = { wingScore, findCardByDiff, flowTrack, goodCorners, cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS };
+if (typeof module !== "undefined") module.exports = { wingScore, findCardByDiff, flowTrack, goodCorners, cardVariants, identifyCardArt, fieldPitchMM, setPitchMM, getPitchMM: () => PITCH_MM, registerAuto, tiltRectifier, quadDeform, snapGrid, rectify, findCardNear, cardQuad, cardTemplate, trackCard, registerFromH, loadCardIndex, identifyCard, acceptKey, patchMotion, freeTracker, makeTracker, trackFrame, mul3, rowSimilarity, findCandidates, clusterZones, findRows, pickNearPair, registerNearHalf, zonePatch, readZone, applyH, ROLE_ROWS, thumbNorm, thumbMatch };
