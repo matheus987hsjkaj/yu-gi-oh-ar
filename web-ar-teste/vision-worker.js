@@ -361,13 +361,23 @@ function proposeTracking(m, gray, Hgyro) {
 
 // ---------------------------------------------------------------- quadro
 const T = {};                       // tempos da última leitura (ms), para o status
+// pedidos "idPrep" que vieram junto do quadro: respondidos aqui, depois da pose
+function runPreps(list) {
+  for (const p of list || []) {
+    let out;
+    try { out = { k: p.k, seq: p.seq, job: idPrep(p) }; } catch (e) { out = { k: p.k, seq: p.seq, error: e.message }; }
+    self.postMessage({ type: "idPrep", ...out });
+  }
+}
 function onFrame(msg) {
   let t0 = performance.now();
   const m = bitmapToMat(msg.bmp), gray = new cv.Mat(); cv.cvtColor(m, gray, cv.COLOR_RGBA2GRAY);
   T.img = performance.now() - t0; t0 = performance.now();
   const prop = proposeTracking(m, gray, msg.Hgyro);
   T.track = performance.now() - t0; t0 = performance.now();
-  if (!prop) { m.delete(); gray.delete(); return { ok: false }; }
+  if (!prop) { m.delete(); gray.delete(); runPreps(msg.preps); return { ok: false }; }
+  // v1.40: a pose sai assim que é medida; casas e preparo de identificação vêm depois e não entram na latência dela
+  self.postMessage({ type: "pose", tf: msg.tf, H: prop.r.H });
   const zones = zonesFor(prop.r.H), obs = {}, mot = {}, patches = {};
   const gains = [], untrusted = !!(prop.r.held || prop.r.floor || prop.r.suspect);   // pose não medida (parada) ou só pelo chão: as casas não são lidas e nada do histórico muda
   if (!untrusted) for (const [k, z] of Object.entries(zones)) {
@@ -398,6 +408,7 @@ function onFrame(msg) {
   // Só troca o quadro de partida do fluxo quando a pose dele foi medida. Se a grade ficou "parada" (rastreio falhou),
   // o quadro novo não combina com a pose antiga e o fluxo seguinte partiria de pontos errados (grade deslocada de vez).
   if (prop.r.held && !fixedCam) gray.delete(); else { if (prevGray) prevGray.delete(); prevGray = gray; }
+  t0 = performance.now(); runPreps(msg.preps); T.prep = performance.now() - t0;
   return { ok: true, rejected, H: prop.r.H, Hg: lastHg, obs: rejected ? {} : obs, mot, held: !!prop.r.held, lostN: failN, zn: lastZn, flow: !!prop.r.flow, inliers: prop.r.inliers, T: { ...T } };
 }
 

@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.39");
+const vision = new Worker("vision-worker.js?v=1.40");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -364,6 +364,7 @@ vision.onmessage = (e) => {
   if (m.type === "init") { visionReady = true; if (!m.hasIndex) console.warn("visão: sem índice de cartas"); updateButtons(); }
   else if (m.type === "register" && !m.error) { regSent = true; scanInitialCards(); }
   else if (m.type === "scanInit" && !m.error) onInitialCards(m);
+  else if (m.type === "pose") { if (reg && regSent) SyncView.pushPose(m.tf, m.H); }
   else if (m.type === "frame") { visionBusy = false; if (!m.error) onVision(m); }
   else if (m.type === "identify") onIdentified(m);
   else if (m.type === "idPrep") onIdPrep(m);
@@ -373,7 +374,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.39&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.40&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -430,7 +431,7 @@ async function pumpVision(t) {
   const Hgyro = lastSentT ? Gyro.between(lastSentT, tf, w, h, applyFov()) : null;
   const states = {}; for (const [k, s] of Object.entries(track)) states[k] = s.state;
   if (Diag.on) try { Diag.frames.push({ t: Math.round(tf), jpg: diagJpeg(bmp, w, h), Hgyro, states }); } catch (e) { /* só diagnóstico */ }
-  vision.postMessage({ type: "frame", id: ++frameSeq, bmp, Hgyro, states, tf }, [bmp]);
+  vision.postMessage({ type: "frame", id: ++frameSeq, bmp, Hgyro, states, tf, preps: prepQ.splice(0) }, [bmp]);
   vision.lastT = tf;
 }
 
@@ -477,7 +478,6 @@ function onVision(m) {
   }
   lastVis = { H: m.H, t: tf };
   visPose = { H: m.H, q: tf };
-  SyncView.pushPose(tf, m.H);
   lastHg = m.Hg;
   readZones = zonesFor(m.H);
   if (m.rejected) return;
@@ -495,7 +495,7 @@ function onVision(m) {
   // Antes nunca mais tentava: o Shark Drake em M2 ficou ~20 s sem monstro com a carta na mesa (22h01).
   for (const [k, t] of Object.entries(track)) {
     const id = idState[k];
-    if (!t.state || t.card || !summonZone(k) || m.obs[k] == null || !id || !id.gaveUp || id.busy || (id.rounds || 0) >= ID_RETRY_ROUNDS) continue;
+    if (!t.state || t.card || !summonZone(k) || m.obs[k] == null || !id || !id.gaveUp || id.busy || (id.rounds || 0) >= (PENDULUM.has(k) ? PEND_ROUNDS : ID_RETRY_ROUNDS)) continue;
     if (t.mot >= STILL_MAX || performance.now() - id.gaveUp < ID_RETRY_MS[id.gaveFound ? 0 : 1]) continue;
     idState[k] = { tries: 0, rounds: (id.rounds || 0) + 1, vote: id.vote };
     identifyZone(k);
@@ -602,6 +602,8 @@ function cardPosition(k) {                                      // Promise: "DEF
 // Reconhecida + modelo → monstro 3D; reconhecida sem modelo → painel com o nome; não reconhecida → painel "?".
 const lastCard = {};                 // zona -> { card, at }: carta retirada há pouco (ver ZoneLogic.cameBack)
 let idSeq = 0;                       // número do pedido de identificação: resultado pedido antes da última mudança da casa é descartado
+const prepQ = [];                   // preparos de identificação à espera do próximo quadro
+const PEND_TRIES = 2, PEND_ROUNDS = 1;   // Zona do Pêndulo: menos tentativas (12h35: 9 de 25 identificações ali, nenhuma carta)
 const idState = {};                 // zona -> { tries, timer, gaveUp, gaveFound, rounds, vote }
 const ID_VOTE_MIN = 8;              // pontuação mínima do palpite para valer como voto (ver onIdentified)
 const ID_RETRY_MS = [2500, 6000];   // casa ocupada sem carta reconhecida: nova rodada após isto (achou carta / não achou nada)
@@ -609,7 +611,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.39")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.40")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -623,7 +625,10 @@ async function identifyZone(k) {
   if (!idReady) { vision.postMessage({ type: "identify", k, bmp, pile, dbg, seq }, [bmp]); return; }
   if (idBmp[k]) idBmp[k].close();
   idBmp[k] = bmp;
-  vision.postMessage({ type: "idPrep", k, pile, dbg, seq });
+  // v1.40: o preparo vai junto do próximo quadro (roda depois da pose); sem quadro em 500 ms, vai sozinho
+  const req = { k, pile, dbg, seq };
+  prepQ.push(req);
+  setTimeout(() => { const i = prepQ.indexOf(req); if (i >= 0) { prepQ.splice(i, 1); vision.postMessage({ type: "idPrep", ...req }); } }, 500);
 }
 function onIdentified(m) {
   if (Diag.on) { Diag.ids.push({ t: Math.round(performance.now()), k: m.k, ok: m.ok, best: m.best && [m.best.name, m.best.score], found: m.found, near: m.near, thumb: m.thumb, topScores: m.topScores, crop: m.dbg || undefined }); if (m.dbg) Diag.crops++; }
@@ -664,7 +669,7 @@ function onIdentified(m) {
     track[k].card = r.best;
     summonCard(k, r.best, pos);
     setStatus(`Reconhecida: ${r.best.name} (${r.best.score} pontos)`, "ok");
-  } else if (++id.tries < 4) {
+  } else if (++id.tries < (PENDULUM.has(k) ? PEND_TRIES : 4)) {
     id.timer = setTimeout(() => identifyZone(k), 80);       // tenta de novo (mão saindo, foco, etc.)
   } else if ((id.gaveUp = performance.now(), id.gaveFound = !!m.found, true) && PENDULUM.has(k)) {
     setStatus("Não reconheci a carta da Zona do Pêndulo: nenhum monstro.", "warn");   // sem saber se é Pêndulo, não invoca

@@ -32,3 +32,12 @@ Referências: developers.google.com/ar/devices; 8thwall.org/blog/8th-wall-open-s
 3. Aparição: pré-carregar e compilar modelos (compileAsync + texturas) após o cadastro; miniatura das cartas fracas (Remora).
 4. Latência: app envia o horário real de captura e o quadro vai direto à visão (muda o APK); medir antes/depois.
 5. Predição com giroscópio (-100 ms) + translação: só se, depois do passo 4, ganhar offline.
+
+## v1.40 — latência da pose (medido nas gravações 12h35 / 12h35_1, v1.39)
+- Pose medida x SIFT no mesmo quadro: mediana 0,6–0,8 px, p90 0,9–1,1, máx 2,2 (800 px). Rastreio perdido: 0.
+- Latência captura→pose p50 254–264 ms, p90 429–479; intervalo p50 183–199; D 470–536 ms.
+- Identificação em andamento: latência +150–230 ms (mediana do tempo fora de imagem/rastreio/casas).
+- Mudança: pose enviada antes da leitura das casas; preparo de identificação depois da pose; menos tentativas na Zona do Pêndulo.
+- Replay headless (container 2 núcleos, não é o Poco): pose chega 29–30 ms (p50) e 108–116 ms (p90) antes do fim do ciclo; latência p50 total, 4 pares, 245 → 220 ms (oscila ±40 ms entre execuções).
+- VIO (câmera+IMU com timestamps) é o caminho que daria pose na hora do desenho; exige câmera e IMU no mesmo relógio no app (APK) e o giroscópio aqui ainda calibra pior que o limite. Referência: https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5469642/
+- captureTime do requestVideoFrameCallback: previsto para getUserMedia/WebRTC, ausente nos demais (https://wicg.github.io/video-rvfc/): na câmera nativa (canvas) o horário do quadro é estimado.
