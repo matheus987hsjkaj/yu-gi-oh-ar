@@ -67,7 +67,8 @@ async function openCamera(deviceId) {
 // O app mede a pose em cada quadro da câmera e a manda junto do JPEG. A tela mostra o próprio canvas desse quadro e a grade e os
 // monstros recebem a pose DELE (sem vídeo ao vivo, desenho síncrono, rastreador rápido ou giroscópio). A visão em JS continua
 // lendo as casas e as cartas, com a mesma pose. ?nativo=0 ou o botão do Menu voltam ao rastreio da página.
-let ntrackOn = !/[?&]nativo=0/.test(location.search), nEpoch = 0, grabbedId = 0;
+let ntrackOn = !/[?&]nativo=0/.test(location.search), grabbedId = 0;
+let nEpoch = Date.now() % 1000000000;      // o app mantém o rastreio quando a página recarrega: a época não pode repetir
 const ntrack = () => nativeFov > 0 && ntrackOn && NativeCam.canTrack();
 function showNativeTrack() {
   const b = $("btn-ntrack"), c = NativeCam.canvas();
@@ -401,7 +402,7 @@ const frameT = () => shownT || performance.now() - LAT_MS;
 const FAST_W = PROC_W / 2, FAST_ON = !/[?&]rapido=0/.test(location.search);
 let fastReady = false, fastBusy = 0, fusedAt = 0;
 const fastSt = { n: 0, ok: 0, skipped: 0, lat: [], ms: [] };
-const fast = FAST_ON ? new Worker("fast-track.js?v=1.46") : null;
+const fast = FAST_ON ? new Worker("fast-track.js?v=1.47") : null;
 if (fast) {
   fast.onmessage = (e) => {
     const m = e.data;
@@ -429,12 +430,12 @@ const fastInfo = () => ({ on: FAST_ON, ready: fastReady, quadros: fastSt.n, comP
   latP50: Math.round(pctl(fastSt.lat, 0.5)), latP90: Math.round(pctl(fastSt.lat, 0.9)), msP50: Math.round(pctl(fastSt.ms, 0.5)), msP90: Math.round(pctl(fastSt.ms, 0.9)) });
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.46");
+const vision = new Worker("vision-worker.js?v=1.47");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 // 3º worker da visão (mesmo arquivo): confere ATK/DEF de TODAS as casas com monstro no mesmo quadro. No worker do rastreio só
 // cabia uma casa por ciclo (19h07/19h08: ~4 leituras/s para 6 casas). ?pos=0 volta ao rodízio antigo.
-const posWorker = new URLSearchParams(location.search).get("pos") === "0" ? null : new Worker("vision-worker.js?v=1.46&papel=pos");
+const posWorker = new URLSearchParams(location.search).get("pos") === "0" ? null : new Worker("vision-worker.js?v=1.47&papel=pos");
 let posReady = false, posFrame = null, posSweep = 0;
 const posKs = () => Object.keys(track).filter((k) => summonZone(k) && !PENDULUM.has(k) && track[k].state && track[k].pos);
 function posOff(why) { posReady = false; posSweep = 0; console.warn("worker de posição indisponível", why); }
@@ -477,7 +478,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.46&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.47&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -566,6 +567,7 @@ $("btn-fixcam").addEventListener("click", () => {
 
 let rejected = 0, lastVis = null, heldRun = 0, trackLost = false, goneBusy = false;
 function onVision(m) {
+  if (!reg) return;                 // resposta de um quadro pedido antes de o cadastro ser apagado
   const tf = vision.lastT;
   if (Diag.on && Diag.frames.length) { const f = Diag.frames[Diag.frames.length - 1]; if (!f.res) f.res = { ok: m.ok, H: m.H, held: m.held, flow: m.flow, inliers: m.inliers, rejected: m.rejected, lostN: m.lostN, zn: m.zn, T: m.T, obs: m.obs }; }
   if (!m.ok) {
@@ -725,7 +727,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.46")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.47")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }

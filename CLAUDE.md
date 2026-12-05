@@ -26,7 +26,10 @@
 - `python -m http.server 8766` na raiz. Visão em Node: `require('lib/opencv-4.10.0.js')` + `require('mat.js')`.
 - Câmera falsa no Chromium: `--use-file-for-fake-video-capture=x.mjpeg` (yuvj420p, 30 fps) ou canvas.
 
-## Estado (2026-12-04)
+## Estado (2026-12-05)
+- v1.47 + app 0.7 (só headless/PC; NÃO testado no Poco): rastreio nativo (pose por quadro no app, `NativePose.kt`; página `?nativo=0` desliga); 25 modelos (pasta "animados cd"); corte no plano da mesa (invocação sobe da carta); corrigidos Tamanho +/− (erro com monstro vivo) e resposta da visão após apagar o cadastro. Sem arte no índice: 37279508, 79625003, 62070231, 87640391 (usar "Carta não reconhecida"). `dark_knight_lancer.glb` mantido na versão leve (igual à da pasta, texturas 1024).
+
+## Estado anterior (2026-12-04)
 - Diagnóstico com os .json reais do Poco (v1.15.3, lente 0,6x 95,9°, app 0.3; reprodução em Node/Python, `/tmp/t17`):
   - Pose medida pelo rastreio atual (homografia) vs SIFT offline nos mesmos quadros: erro mediano ~3–4 px (≈3–4 mm), p90 4,7%. A medida NÃO é o que faz o campo "nadar".
   - Campo nadando = desenho assíncrono: vídeo ao vivo, pose a ~8,5 leituras/s (117 ms entre leituras) e giroscópio desligado (calibração 105%). Movimento entre leituras: p90 ~10 mm, máx 23–31 mm.

@@ -24,6 +24,12 @@ export const MODEL_CONFIG = {
   dark_knight_lancer: { size: 1.3, passcode: 67630394, aliases: ["full_armored_dark_knight_lancer"] },   // Full Armored Dark Knight Lancer (121.384 tris; texturas 4096→1024 na v1.34)
   armor_fortress: { size: 1.65, passcode: 20145685, aliases: ["xyz_armor_fortress"] },                    // Xyz Armor Fortress (19.503 tris, 3,5 MB)
   xyz_remora: { size: 1.0, passcode: 43138260 },                                                 // Xyz Remora (precisa estar no índice: tools/card-data/add_cards.py)
+  // 2026-12-05: pasta "animados cd". Spider Shark N37/S37, Crystalzero e Zereort ainda sem arte no índice (não são reconhecidos pela câmera).
+  veiss_shark: { size: 1.0, passcode: 613013 },                                                  // Veiss Shark
+  spider_shark_n37: { size: 1.0, passcode: 37279508 },                                           // Number 37: Hope Woven Dragon Spider Shark
+  spider_shark_s37: { size: 1.15, passcode: 79625003 },                                          // Number S37: Spider Shark (evolução: um pouco maior)
+  cristalzero: { size: 1.2, passcode: 62070231, aliases: ["crystalzero"] },                      // Number 94: Crystalzero
+  zereot_mygratori: { size: 1.0, passcode: 87640391, aliases: ["zereot mygratori", "migratory_zereort"] },   // Migratory Zereort
 };
 export function sizeOf(id) { return (MODEL_CONFIG[id] && MODEL_CONFIG[id].size) || 1; }
 

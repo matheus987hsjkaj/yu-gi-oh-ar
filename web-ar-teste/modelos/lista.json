@@ -21,8 +21,8 @@
    "arquivo": "bahamut_shark.glb",
    "passcode": 440556,
    "carta": "Bahamut Shark",
-   "bytes": 2269172,
-   "hash": "b2c5540dca"
+   "bytes": 3117484,
+   "hash": "d89588bc57"
   },
   {
    "id": "big_jaws",
@@ -49,12 +49,20 @@
    "hash": "1f4ae8befd"
   },
   {
+   "id": "cristalzero",
+   "arquivo": "cristalzero.glb",
+   "passcode": 62070231,
+   "carta": "Number 94: Crystalzero",
+   "bytes": 2538384,
+   "hash": "1a9f0dd4f4"
+  },
+  {
    "id": "cxyz_nash_knight",
    "arquivo": "cxyz_nash_knight.glb",
    "passcode": 61374414,
    "carta": "CXyz N.As.Ch. Knight",
-   "bytes": 2246620,
-   "hash": "ef9a85c29c"
+   "bytes": 4340204,
+   "hash": "6dcfc1fe60"
   },
   {
    "id": "dark_knight_lancer",
@@ -77,8 +85,8 @@
    "arquivo": "hope_ray_lancer.glb",
    "passcode": 1269512,
    "carta": "Full Armored Utopic Ray Lancer",
-   "bytes": 4342776,
-   "hash": "9878f7a2e7"
+   "bytes": 2053084,
+   "hash": "0111f14a5e"
   },
   {
    "id": "hydrojato",
@@ -117,8 +125,8 @@
    "arquivo": "number4_stealth_kragen.glb",
    "passcode": 67557908,
    "carta": "Number 4: Stealth Kragen",
-   "bytes": 3707528,
-   "hash": "006ff8402e"
+   "bytes": 2707360,
+   "hash": "902360e96a"
   },
   {
    "id": "shark_drake",
@@ -141,8 +149,24 @@
    "arquivo": "silent_honor_ark.glb",
    "passcode": 2419596,
    "carta": "Number 101: Silent Honor ARK - Soul Asylum",
-   "bytes": 2799780,
-   "hash": "47045c56b0"
+   "bytes": 1976688,
+   "hash": "e61e499e23"
+  },
+  {
+   "id": "spider_shark_n37",
+   "arquivo": "spider_shark_n37.glb",
+   "passcode": 37279508,
+   "carta": "Number 37: Hope Woven Dragon Spider Shark",
+   "bytes": 2662524,
+   "hash": "dafa5da65d"
+  },
+  {
+   "id": "spider_shark_s37",
+   "arquivo": "spider_shark_s37.glb",
+   "passcode": 79625003,
+   "carta": "Number S37: Spider Shark",
+   "bytes": 2922676,
+   "hash": "0afd9b43df"
   },
   {
    "id": "valiant_shark_lancer",
@@ -153,12 +177,28 @@
    "hash": "20ac9cc39e"
   },
   {
+   "id": "veiss_shark",
+   "arquivo": "veiss_shark.glb",
+   "passcode": 613013,
+   "carta": "Veiss Shark",
+   "bytes": 2018152,
+   "hash": "b345db57ba"
+  },
+  {
    "id": "xyz_remora",
    "arquivo": "xyz_remora.glb",
    "passcode": 43138260,
    "carta": "Xyz Remora",
    "bytes": 3812732,
    "hash": "c60ba43de5"
+  },
+  {
+   "id": "zereot_mygratori",
+   "arquivo": "zereot_mygratori.glb",
+   "passcode": 87640391,
+   "carta": "Migratory Zereort",
+   "bytes": 1810072,
+   "hash": "5db25587d4"
   }
  ]
 }

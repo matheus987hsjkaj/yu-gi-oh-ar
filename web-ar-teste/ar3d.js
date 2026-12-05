@@ -8,7 +8,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "./lib/three-0.160.0/addons/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "./lib/three-0.160.0/addons/utils/SkeletonUtils.js";
-import { sizeOf, canonicalId } from "./modelos-config.js?v=1.46";
+import { sizeOf, canonicalId } from "./modelos-config.js?v=1.47";
 
 const ZONE_W_M = 0.062, ZONE_H_M = 0.089;
 // Tamanho padronizado (pedido do responsável): "um pouco maior que a carta".
@@ -70,6 +70,8 @@ export function init(canvasEl) {
   renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: true });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.setClearColor(0x000000, 0);
+  // a mesa esconde o que está abaixo dela: a invocação sobe de dentro da carta (antes aparecia por baixo). 3 mm de folga.
+  renderer.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0.003)];
   scene = new THREE.Scene();
   scene.add(new THREE.HemisphereLight(0xdff0ff, 0x30302a, 1.7));
   const sun = new THREE.DirectionalLight(0xffffff, 2.0); sun.position.set(0.2, 0.6, 0.35); scene.add(sun);
@@ -378,7 +380,7 @@ function fitScale(gltf, obj, mixer, actions, id) {
 /** Ajuste de tamanho pelo jogador (1 = padrão). Aplica nos monstros já em campo. */
 export function setSize(f) {
   sizeFactor = Math.min(3, Math.max(0.3, f));
-  for (const sl of Object.values(live)) if (sl.obj) { if (sl.modelId === id) { sl.defShift = gltf.userData.defShift || null; sl.defYaw = gltf.userData.defYaw || null; } sl.obj.scale.setScalar(sl.baseScale * sizeFactor); placeObj(sl); }
+  for (const sl of Object.values(live)) if (sl.obj) { sl.obj.scale.setScalar(sl.baseScale * sizeFactor); placeObj(sl); }
   return sizeFactor;
 }
 export function getSize() { return sizeFactor; }
