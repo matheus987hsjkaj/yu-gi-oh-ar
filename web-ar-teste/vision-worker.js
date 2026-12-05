@@ -20,7 +20,8 @@ const I3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 let ready = false, cardIndex = null;
 let reg = null, tracker = null, prevGray = null, lastLo = null, lastHtrack = null, lastHg = null;
 let gOff = [0, 0], fixedCam = false, deformRun = null, frameN = 0;
-let empty = {}, lastPatch = {}, regPts = [];
+let empty = {}, lastPatch = {}, regPts = [], prevRaw = {}, stableN = 0;
+const STABLE_ACCEPT = 3;
 const cards = {}, lastFound = {};
 
 // ---------------------------------------------------------------- utilidades
@@ -146,38 +147,42 @@ function refAlign(gray, Htrack) {
 // fluxo; a correlação mediana de blocos do cadastro com o quadro era 0,02–0,2 e passa a 0,84–0,94 depois desta correção).
 // O quadro atual é entortado de volta para o espaço do cadastro; blocos com textura do cadastro são procurados (ZNCC) em volta
 // da posição atual; uma homografia RANSAC dos deslocamentos corrige a pose. Só vale se a correlação mediana dos blocos sobe.
-const BLK_EVERY = 6, BLK_EVERY_OK = 15, BLK_OK = 0.85, BLK_MIN_INL = 10, BLK_GAIN = 0.03, BLK_MAX_PX = 80;
+const BLK_EVERY = 6, BLK_EVERY_OK = 15, BLK_OK = 0.85, BLK_MIN_INL = 10, BLK_GAIN = 0.03, BLK_MAX_PX = 100;
 let blkRef = null, blkNext = 0;                                   // { W, H, B, S, blocks: [{ x, y, t: Mat }] } (blocos do cadastro, já suavizados)
 function freeBlocks() { if (blkRef) { for (const b of blkRef.blocks) b.t.delete(); blkRef = null; } }
+// Tudo em METADE da resolução (custo ~1/3; a correção só precisa de 1–2 px do quadro inteiro, a grade tem ~60 px por casa).
+const BLK_S = [0.5, 0, 0, 0, 0.5, 0, 0, 0, 1], BLK_SI = [2, 0, 0, 0, 2, 0, 0, 0, 1];
 function buildBlocks() {
   freeBlocks(); if (!refGray) return;
-  const W = refGray.cols, H = refGray.rows, B = (Math.round(W * 0.08) >> 1) << 1, S = Math.round(W * 0.045), step = Math.round(W * 0.12);
-  const blur = new cv.Mat(); cv.GaussianBlur(refGray, blur, new cv.Size(0, 0), 1.5, 1.5);
+  const sm = new cv.Mat(); cv.resize(refGray, sm, new cv.Size(refGray.cols >> 1, refGray.rows >> 1), 0, 0, cv.INTER_AREA);
+  const W = sm.cols, H = sm.rows, B = (Math.round(W * 0.08) >> 1) << 1, S = Math.round(W * 0.07), step = Math.round(W * 0.10);
+  const blur = new cv.Mat(); cv.GaussianBlur(sm, blur, new cv.Size(0, 0), 1.0, 1.0); sm.delete();
   const blocks = [];
   for (let y = S + B / 2; y < H - S - B / 2; y += step) for (let x = S + B / 2; x < W - S - B / 2; x += step) {
     const roi = blur.roi(new cv.Rect(x - B / 2, y - B / 2, B, B)), ms = new cv.Mat(), sd = new cv.Mat(); cv.meanStdDev(roi, ms, sd);
-    if (sd.data64F[0] >= 8) blocks.push({ x, y, t: roi.clone() });
+    if (sd.data64F[0] >= 6) blocks.push({ x, y, t: roi.clone() });
     roi.delete(); ms.delete(); sd.delete();
   }
-  blur.delete(); blkRef = { W, H, B, S, blocks };
+  blur.delete(); blkRef = { W, H, B, S, blocks, fullW: refGray.cols, fullH: refGray.rows };
 }
 function blockRefine(gray, Htrack) {
   if (!refGray || reg.virtual) return null;
-  if (!blkRef || blkRef.W !== refGray.cols || blkRef.H !== refGray.rows) buildBlocks();
-  if (!blkRef || blkRef.blocks.length < 8 || gray.cols !== blkRef.W || gray.rows !== blkRef.H) return null;
-  const { W, H, B, S, blocks } = blkRef, blur = new cv.Mat(), wf = new cv.Mat(), res = new cv.Mat();
+  if (!blkRef || blkRef.fullW !== refGray.cols || blkRef.fullH !== refGray.rows) buildBlocks();
+  if (!blkRef || blkRef.blocks.length < 8 || gray.cols !== blkRef.fullW || gray.rows !== blkRef.fullH) return null;
+  const { W, H, B, S, blocks } = blkRef, half = new cv.Mat(), blur = new cv.Mat(), wf = new cv.Mat(), res = new cv.Mat();
   const median = (a) => { const b = a.slice().sort((p, q) => p - q); return b.length ? b[b.length >> 1] : -1; };
   const warpBack = (Hc) => { const Hi = cv.matFromArray(3, 3, cv.CV_64F, inv3(Hc)); cv.warpPerspective(blur, wf, Hi, new cv.Size(W, H), cv.INTER_LINEAR, cv.BORDER_CONSTANT, new cv.Scalar(0)); Hi.delete(); };
   const stdOf = (m) => { const a = new cv.Mat(), b = new cv.Mat(); cv.meanStdDev(m, a, b); const v = b.data64F[0]; a.delete(); b.delete(); return v; };
-  let Hc = Htrack, s0 = null, inl = 0;
+  const H0 = mul3(BLK_S, mul3(Htrack, BLK_SI));                         // pose em coordenadas de meia resolução
+  let Hc = H0, s0 = null, inl = 0;
   try {
-    cv.GaussianBlur(gray, blur, new cv.Size(0, 0), 1.5, 1.5);
+    cv.resize(gray, half, new cv.Size(W, H), 0, 0, cv.INTER_AREA); cv.GaussianBlur(half, blur, new cv.Size(0, 0), 1.0, 1.0);
     for (let it = 0; it < 2; it++) {
       warpBack(Hc);
       const src = [], dst = [], zero = [];
       for (const b of blocks) {
         const w = wf.roi(new cv.Rect(b.x - B / 2 - S, b.y - B / 2 - S, B + 2 * S, B + 2 * S));
-        if (stdOf(w) >= 4) {
+        if (stdOf(w) >= 3) {
           cv.matchTemplate(w, b.t, res, cv.TM_CCOEFF_NORMED);
           const mm = cv.minMaxLoc(res), z = res.data32F[S * res.cols + S];
           if (Number.isFinite(z)) zero.push(z);
@@ -188,45 +193,55 @@ function blockRefine(gray, Htrack) {
       if (it === 0) { s0 = median(zero); if (s0 >= BLK_OK) return { aligned: true, s0 }; }   // já alinhada: nada a corrigir (e só 1 passada de custo)
       if (src.length < 12) break;
       const sM = cv.matFromArray(src.length / 2, 1, cv.CV_32FC2, src), dM = cv.matFromArray(dst.length / 2, 1, cv.CV_32FC2, dst), mask = new cv.Mat();
-      const Wm = cv.findHomography(sM, dM, cv.RANSAC, 3.0, mask);
+      const Wm = cv.findHomography(sM, dM, cv.RANSAC, 1.5, mask);
       inl = 0; for (let i = 0; i < mask.rows; i++) inl += mask.data[i] ? 1 : 0;
       const ok = !Wm.empty(); const Wh = ok ? Array.from(Wm.data64F) : null;
       Wm.delete(); sM.delete(); dM.delete(); mask.delete();
       if (!ok || inl < BLK_MIN_INL) break;
       Hc = mul3(Hc, Wh);
     }
-    if (Hc === Htrack || inl < BLK_MIN_INL) return null;
+    if (Hc === H0 || inl < BLK_MIN_INL) return null;
     // confere: correlação mediana dos blocos na posição nova (deslocamento zero) tem de ser maior que na antiga
     warpBack(Hc);
     const z1 = [];
     for (const b of blocks) {
       const w = wf.roi(new cv.Rect(b.x - B / 2, b.y - B / 2, B, B));
-      if (stdOf(w) >= 4) { cv.matchTemplate(w, b.t, res, cv.TM_CCOEFF_NORMED); const z = res.data32F[0]; if (Number.isFinite(z)) z1.push(z); }
+      if (stdOf(w) >= 3) { cv.matchTemplate(w, b.t, res, cv.TM_CCOEFF_NORMED); const z = res.data32F[0]; if (Number.isFinite(z)) z1.push(z); }
       w.delete();
     }
-    const s1 = median(z1);
-    if (!(s1 > s0 + BLK_GAIN) || cornerMove(Hc, Htrack) > BLK_MAX_PX || !poseOk(Hc)) return null;
-    return { H: Hc, inliers: inl, s0, s1 };
-  } catch (e) { console.error(e); return null; } finally { blur.delete(); wf.delete(); res.delete(); }
+    const s1 = median(z1), Hfull = mul3(BLK_SI, mul3(Hc, BLK_S));
+    if (!(s1 > s0 + BLK_GAIN) || cornerMove(Hfull, Htrack) > BLK_MAX_PX || !poseOk(Hfull)) return null;
+    return { H: Hfull, inliers: inl, s0, s1 };
+  } catch (e) { console.error(e); return null; } finally { half.delete(); blur.delete(); wf.delete(); res.delete(); }
+}
+// Correção grande de uma vez (refAlign/ORB/blocos achando 30–60 px de erro acumulado) fazia a grade "pular" (22h25: salto de 55 px
+// em um quadro). Aproxima da correção em passos de no máximo CORR_STEP_PX por aplicação; as próximas rodadas continuam de onde parou.
+const CORR_STEP_PX = 30;
+let corrRaw = 0, corrUsed = 0;                      // só diagnóstico: maior correção pedida / aplicada neste quadro (px)
+function stepToward(Hfrom, Hto) {
+  const d = cornerMove(Hfrom, Hto); corrRaw = Math.max(corrRaw, d); corrUsed = Math.max(corrUsed, Math.min(d, CORR_STEP_PX));
+  if (!(d > CORR_STEP_PX)) return Hto;
+  const w = CORR_STEP_PX / d, a = Hfrom.map((v) => v / Hfrom[8]), b = Hto.map((v) => v / Hto[8]);
+  return a.map((v, i) => v + (b[i] - v) * w);
 }
 function proposeTracking(m, gray, Hgyro) {
   if (fixedCam) {
     const Ht = lastHtrack || I3;
     return { r: { H: corrected(Ht), Htrack: Ht, inliers: 0, held: true, pending: null } };
   }
-  frameN++;
+  frameN++; corrRaw = 0; corrUsed = 0;
   let t0 = performance.now();
   let r = flowStep(gray, m.cols, m.rows, Hgyro);
   // sem fluxo: tenta direto contra o quadro do cadastro (a partir da última pose, movida pelo giroscópio se houver)
   if ((!r || frameN % REF_EVERY === 0) && (r || lastHtrack)) {
     const a = refAlign(gray, r ? r.H : Hgyro ? mul3(Hgyro, lastHtrack) : lastHtrack);
-    if (a) { r = { H: a.H, inliers: a.inliers, flow: true, pending: null }; T.ref = (T.ref || 0) + 1; }
+    if (a) { r = { H: r ? stepToward(r.H, a.H) : a.H, inliers: a.inliers, flow: true, pending: null }; T.ref = (T.ref || 0) + 1; }
   }
   if (r && !reg.virtual && frameN >= blkNext) {
     const t1 = performance.now(), b = blockRefine(gray, r.H);
     T.blkMs = performance.now() - t1; T.blkN = (T.blkN || 0) + 1;
     blkNext = frameN + (b && b.aligned ? BLK_EVERY_OK : BLK_EVERY);
-    if (b && !b.aligned) { r = { ...r, H: b.H }; T.blk = (T.blk || 0) + 1; T.blkS = [b.s0, b.s1]; }
+    if (b && !b.aligned) { r = { ...r, H: stepToward(r.H, b.H) }; T.blk = (T.blk || 0) + 1; T.blkS = [b.s0, b.s1]; }
   }
   // Ajuste (correlação com o cadastro) a cada REF_EVERY quadros: só medido/mostrado. Usá-lo para descartar a pose do
   // fluxo piorou a oclusão no banco (mão cobrindo = ajuste baixo com a pose certa: erro máx 19 -> 52 mm); ele só
@@ -238,7 +253,7 @@ function proposeTracking(m, gray, Hgyro) {
   let reloc = false;
   if (!r || frameN % ORB_EVERY === 0) {                 // perdido: ORB em TODO quadro (antes 1 a cada 4 + 5 confirmações = 4 s com a grade no lugar errado)
     const o = trackFrame(tracker, m, failN > 0 ? 1 : 0);
-    if (o && (!r || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) { reloc = !r; r = o; }   // posição absoluta corrige a deriva
+    if (o && (!r || (o.inliers >= ORB_FIX_INLIERS && cornerMove(o.H, r.H) > ORB_FIX_PX))) { reloc = !r; r = reloc ? o : { ...o, H: stepToward(r.H, o.H) }; }   // posição absoluta corrige a deriva (aos poucos)
     else if (o) acceptKey(tracker, o, false);
     T.orb = performance.now() - t0;
   }
@@ -261,6 +276,7 @@ function proposeTracking(m, gray, Hgyro) {
     if (n) { const lim = (v) => Math.max(-0.25, Math.min(0.25, v)); gOff = [gOff[0] + 0.7 * lim(dk / n), gOff[1] + 0.7 * lim(dr / n)]; }
   }
   r.H = corrected(r.Htrack);
+  T.corrRaw = Math.round(corrRaw); T.corrUsed = Math.round(corrUsed);
   return { r };
 }
 
@@ -274,11 +290,13 @@ function onFrame(msg) {
   T.track = performance.now() - t0; t0 = performance.now();
   if (!prop) { m.delete(); gray.delete(); return { ok: false }; }
   const zones = zonesFor(prop.r.H), obs = {}, mot = {}, patches = {};
+  const gains = [];
   for (const [k, z] of Object.entries(zones)) {
     if (!zoneActive[k] || !zoneVisible(z, m.cols, m.rows)) continue;         // fora da imagem / Zona Extra sem referência: sem leitura (o app mantém o estado)
-    const patch = zonePatch(m, z.quad), o = readZone(patch, empty[k]);
-    obs[k] = o.occupied ? o.position : null; patches[k] = patch;
+    patches[k] = zonePatch(m, z.quad); gains.push(bandGain(patches[k], empty[k]));
   }
+  const tG = gains.length >= 6 ? tableGain(gains) : null;                      // poucas casas visíveis: ganho da própria casa, como antes
+  for (const k of Object.keys(patches)) { const o = readZone(patches[k], empty[k], tG); obs[k] = o.occupied ? o.position : null; }
   // Comparado com a última leitura ACEITA (não com o estado do app): borrão muda muitas casas de um quadro para o outro; estado
   // velho do app não. Antes, com > 6 casas do estado erradas, todo quadro era rejeitado e o estado nunca se corrigia
   // (diagnóstico 21h54_1: 73 de 117 quadros rejeitados, 7 casas "ocupadas" vazias na imagem).
@@ -286,7 +304,11 @@ function onFrame(msg) {
   const changing = Object.keys(obs).filter((k) => obs[k] !== base(k)).length;
   // Muitas casas "mudando" ao mesmo tempo = imagem borrada/escura, não cartas: as CASAS desse quadro não valem,
   // mas a POSE vale (antes o quadro inteiro era jogado fora e a grade ficava parada enquanto o celular andava).
-  const rejected = changing > MAX_SIMULTANEOUS;
+  // Muitas casas diferentes que ficam IGUAIS em quadros seguidos não são borrão (borrão muda de um quadro para o outro): são a mesa
+  // de verdade (cartas postas de uma vez, luz mudando). Sem isto, mais de 6 casas novas de uma vez nunca eram aceitas.
+  const diffPrev = Object.keys(obs).filter((k) => obs[k] !== (k in prevRaw ? prevRaw[k] : undefined)).length;
+  stableN = diffPrev <= 2 ? stableN + 1 : 0; prevRaw = { ...obs };
+  const rejected = changing > MAX_SIMULTANEOUS && stableN < STABLE_ACCEPT;
   acceptKey(tracker, prop.r, !rejected);
   if (!rejected) Object.assign(lastObsOK, obs);
   if (!rejected) for (const k of Object.keys(obs)) { mot[k] = patchMotion(patches[k], lastPatch[k]); lastPatch[k] = patches[k]; }
@@ -463,7 +485,7 @@ function register(msg) {
   reg = msg.reg; setPitchMM(msg.pitch); if (msg.hfov > 20 && msg.hfov < 130) HFOV_DEG = msg.hfov;
   for (const k of Object.keys(cards)) dropCard(k);
   gOff = [0, 0]; deformRun = null; frameN = 0; lastHtrack = I3; lastHg = mul3(I3, reg.H);
-  empty = {}; for (const k in lastPatch) delete lastPatch[k]; lastObsOK = {};
+  empty = {}; for (const k in lastPatch) delete lastPatch[k]; lastObsOK = {}; prevRaw = {}; stableN = 0;
   for (const [k, z] of Object.entries(reg.zones)) empty[k] = zonePatch(m, z.quad);
   zoneActive = {}; for (const [k, z] of Object.entries(reg.zones)) zoneActive[k] = !z.extra || quadInFrame(z.quad, m.cols, m.rows, 2);   // Zona Extra só vale se estava INTEIRA na imagem do cadastro (senão a referência de vazio é preta)
   // vista de cima de cada casa de monstro/pêndulo vazia, para achar a carta pela diferença

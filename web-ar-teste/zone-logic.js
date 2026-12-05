@@ -53,6 +53,18 @@ var ZoneLogic = (function () {
     }
     return false;
   }
-  return { P, step, poseTrusted, duplicateOf, reidStep };
+  /** Material Xyz: a carta da casa k saiu e uma casa vizinha (<= 1,9 casas) ocupada acabou de mudar, tem pilha ou está com a mão
+   *  em cima (carta posta/empilhada agora). Devolve essa casa ou null. */
+  function absorbedBy(track, k, now, zpos, summon) {
+    const [ck, cr] = zpos(k);
+    for (const [j, t] of Object.entries(track)) {
+      if (j === k || !t || !t.state || !summon(j)) continue;
+      const [jk, jr] = zpos(j);
+      if (Math.hypot(ck - jk, cr - jr) > 1.9) continue;
+      if (t.pile || (t.since && now - t.since < 2500) || (t.handSeen && now - t.handSeen < 3000)) return j;
+    }
+    return null;
+  }
+  return { P, step, poseTrusted, duplicateOf, reidStep, absorbedBy };
 })();
 if (typeof module !== "undefined") module.exports = ZoneLogic;

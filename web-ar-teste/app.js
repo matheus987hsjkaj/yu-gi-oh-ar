@@ -355,7 +355,7 @@ function watchVideoFrames() {
 const frameT = () => shownT || performance.now() - LAT_MS;
 
 // ---------- worker ----------
-const vision = new Worker("vision-worker.js?v=1.27");
+const vision = new Worker("vision-worker.js?v=1.28");
 let visionReady = false, visionBusy = false, frameSeq = 0, lastSentT = 0, visPose = null;
 const idWait = {};                  // zona -> resolve da identificação pedida
 vision.onmessage = (e) => {
@@ -373,7 +373,7 @@ vision.onerror = (e) => { console.error("worker", e.message); setStatus("Erro na
 vision.postMessage({ type: "init" });
 // 2º worker (mesmo arquivo), só para comparar a arte das cartas: identificar no worker da visão parava o rastreio de 1 a 4,4 s
 // (diagnósticos 21h43/21h44). Até ele carregar, ou se falhar, a identificação volta para o worker da visão (como antes).
-const idWorker = new Worker("vision-worker.js?v=1.27&papel=id");
+const idWorker = new Worker("vision-worker.js?v=1.28&papel=id");
 let idReady = false;
 const idBmp = {};                   // zona -> quadro capturado para a identificação, esperando a preparação
 idWorker.onmessage = (e) => {
@@ -605,7 +605,7 @@ const ID_RETRY_ROUNDS = 6;          // rodadas máximas por ocupação (mão na 
 let cardTypes = {};                 // passcode -> tipo ("Pendulum Effect Monster", "Spell Card"...), de cartas-tipos.json
 let cardIndex = true;               // o índice fica no worker
 async function loadIndex() {
-  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.27")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
+  try { cardTypes = await (await fetch("cartas-tipos.json?v=1.28")).json(); } catch (e) { cardTypes = {}; console.error("tipos de cartas", e); }
 }
 // Na Zona do Pêndulo só carta de Pêndulo vira monstro (magia/armadilha ali não invoca nada).
 function isPendulumCard(passcode) { return /Pendulum/i.test(cardTypes[String(passcode)] || ""); }
@@ -681,7 +681,14 @@ function onZoneChange(k, old, now) {
     if (idState[k]) clearTimeout(idState[k].timer);
     idState[k] = { tries: 0 };
     identifyZone(k);
-  } else if (old && !now) { if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; track[k].pos = null; dropCard(k); AR3D.remove(k); }   // toca Destroy e só então tira; se a carta voltar nesse meio tempo, o summon troca o modelo na hora
+  } else if (old && !now) {
+    if (idState[k]) clearTimeout(idState[k].timer); track[k].card = null; track[k].pos = null; dropCard(k);
+    // Xyz: a carta que sumiu foi posta embaixo de uma pilha da casa vizinha (material). Material não é destruído: some na hora (a
+    // pilha vira o monstro Xyz; ver ZoneLogic.absorbedBy). Fora disso toca o Destroy como antes.
+    const by = ZoneLogic.absorbedBy(track, k, performance.now(), (j) => { const z = reg.zones[j]; return [z.k, z.rr]; }, summonZone);
+    if (by && Diag.on) Diag.events.push({ t: Math.round(performance.now()), ev: "material", k, em: by });
+    AR3D.remove(k, !!by);
+  }   // toca Destroy e só então tira; se a carta voltar nesse meio tempo, o summon troca o modelo na hora
   else if (old && now && !PENDULUM.has(k)) cardPosition(k).then((p) => { p = p || now; if (track[k].state) { track[k].pos = p; AR3D.setPosition(k, p); } });
   for (const id of ["btn-attack", "btn-damage", "btn-destroy"]) $(id).disabled = AR3D.liveCount() === 0 && !now;
 }

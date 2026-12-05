@@ -472,13 +472,26 @@ const emptyBlur = new WeakMap();          // casa vazia suavizada, guardada por 
 const ONES = [1, 1, 1];
 
 // Compara a casa atual com a casa vazia (ganho de luz estimado nas faixas de cima/baixo).
-function readZone(cur, empty) {
+// Ganho de luz da casa estimado nas faixas de cima/baixo (carta fora delas = só tapete).
+function bandGain(cur, empty) {
   const band = 4, gain = [0, 0, 0], ref = [0, 0, 0];
   for (let y = 0; y < PH; y++) {
     if (y >= band && y < PH - band) continue;
     for (let x = 0; x < PW; x++) { const i = (y * PW + x) * 4; for (let c = 0; c < 3; c++) { gain[c] += cur[i + c] + 1; ref[c] += empty[i + c] + 1; } }
   }
-  const g = gain.map((v, c) => ref[c] / v);
+  return gain.map((v, c) => ref[c] / v);
+}
+// Luz da MESA: mediana dos ganhos de todas as casas lidas (poucas têm carta nas faixas). Com a carta cobrindo as faixas da
+// própria casa, o ganho da casa "normaliza a carta" e ela some (22h24: pilha Xyz vermelha em M3 lia 0,00–0,02 de diferença com
+// o ganho próprio e 0,7–0,8 com o da mesa; cartas em M2/M3 ficaram "vazias" por segundos).
+const GAIN_BAND = 0.15;
+function tableGain(gains) {
+  if (!gains.length) return null;
+  return [0, 1, 2].map((c) => { const v = gains.map((g) => g[c]).sort((a, b) => a - b); return v[v.length >> 1]; });
+}
+function readZone(cur, empty, tableG) {
+  let g = bandGain(cur, empty);
+  if (tableG) g = g.map((v, c) => Math.max(tableG[c] * (1 - GAIN_BAND), Math.min(tableG[c] * (1 + GAIN_BAND), v)));
   let eb = emptyBlur.get(empty); if (!eb) { eb = blurRGB(empty, ONES); emptyBlur.set(empty, eb); }
   const cb = blurRGB(cur, g);
   let best = 1;
