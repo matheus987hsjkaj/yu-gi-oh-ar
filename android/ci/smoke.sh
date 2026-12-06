@@ -24,7 +24,7 @@ adb logcat -c
 adb shell am start -W -n $PKG/.MonsterArActivity --ez autotest true
 sleep 60; alive "AR nativo com monstros"
 adb exec-out screencap -p > tela_monstros.png
-if adb logcat -d -s YGO3D | grep -q "animações"; then echo "OK modelo 3D carregado"; else echo "FALHA nenhum modelo 3D carregado"; fi
+if adb logcat -d -s YGO3D | grep -q "carregado"; then echo "OK modelo 3D carregado"; else echo "FALHA nenhum modelo 3D carregado"; fi
 adb logcat -d -s YGOAr YGO3D YGOModelos | tail -30
 tap "Gravar 20 s"
 sleep 28; alive "AR com monstros depois de gravar"

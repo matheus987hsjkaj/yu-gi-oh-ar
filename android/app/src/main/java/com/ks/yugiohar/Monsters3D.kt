@@ -54,21 +54,30 @@ class Monsters3D(private val view3d: TextureView) {
     var rendered = 0L; private set
     private var dead = false
 
-    private class Monster(val model: ModelStore.Model, val zone: Field.Zone, var defense: Boolean) {
+    /** Um .glb na GPU. Fica guardado depois de usado, para o monstro voltar sem recarregar. */
+    private class Body(val model: ModelStore.Model, var data: ByteBuffer?) {
         var asset: FilamentAsset? = null
         var animator: Animator? = null
         val clips = HashMap<String, Int>()
+        var ready = false
+        var owner: Monster? = null
+    }
+
+    private class Monster(val body: Body, val zone: Field.Zone, var defense: Boolean) {
+        val model get() = body.model
+        val asked = SystemClock.elapsedRealtime()
         var clip = -1; var time = 0f
         var previous = -1; var previousTime = 0f; var fade = 0f; var fadeLength = 0.12f
         var defK = if (defense) 1.0 else 0.0
         var dying = false
-        var ready = false
-        var data: ByteBuffer? = null
+        var ready = false                  // na cena
     }
 
     private val monsters = HashMap<String, Monster>()
-    private val queue = ArrayDeque<Monster>()
-    private var loading: Monster? = null
+    private val bodies = ArrayList<Body>()             // todos os carregados ou na fila, os usados há mais tempo primeiro
+    private val queue = ArrayDeque<Body>()
+    private var loading: Body? = null
+    var onShown: (zone: String, model: String, ms: Long) -> Unit = { _, _, _ -> }
 
     init {
         view.scene = scene; view.camera = camera
@@ -105,14 +114,45 @@ class Monsters3D(private val view3d: TextureView) {
     val count get() = monsters.size
     val readyCount get() = monsters.values.count { it.ready }
 
+    private fun spare(model: ModelStore.Model) = bodies.lastOrNull { it.owner == null && it.model.id == model.id && it.model.hash == model.hash }
+
+    private fun newBody(model: ModelStore.Model, bytes: ByteArray) =
+        Body(model, ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).also { it.put(bytes); it.flip() }).also { bodies.add(it) }
+
+    /** Carrega sem mostrar, se ainda não houver um livre. */
+    fun prepare(model: ModelStore.Model, bytes: ByteArray) {
+        if (dead || spare(model) != null) return
+        queue.addLast(newBody(model, bytes))
+        trim()
+    }
+
     /** [bytes] = conteúdo do .glb do [model]. */
     fun summon(zone: Field.Zone, model: ModelStore.Model, bytes: ByteArray, defense: Boolean) {
         if (dead) return
         drop(zone.name)
-        val m = Monster(model, zone, defense)
-        m.data = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).also { it.put(bytes); it.flip() }
+        val body = spare(model) ?: newBody(model, bytes).also { queue.addLast(it) }
+        val m = Monster(body, zone, defense)
+        body.owner = m
         monsters[zone.name] = m
-        queue.addLast(m)
+        bodies.remove(body); bodies.add(body)
+        if (body.ready) start(m) else if (queue.remove(body)) queue.addFirst(body)      // quem está na mesa passa na frente
+        trim()
+    }
+
+    /** Solta os livres mais antigos além do limite. */
+    private fun trim() {
+        var extra = bodies.count { it.owner == null } - WARM
+        for (b in bodies.toList()) {
+            if (extra <= 0) break
+            if (b.owner == null && b !== loading) { destroyBody(b); extra-- }
+        }
+    }
+
+    private fun destroyBody(b: Body) {
+        bodies.remove(b); queue.remove(b)
+        if (loading === b) { resources.asyncCancelLoad(); loading = null }
+        b.asset?.let { loader.destroyAsset(it) }
+        b.asset = null; b.data = null; b.ready = false
     }
 
     fun setDefense(zone: String, defense: Boolean) {
@@ -120,7 +160,7 @@ class Monsters3D(private val view3d: TextureView) {
         if (m.defense == defense || m.dying) return
         m.defense = defense
         if (!m.ready) return
-        val cur = m.clips.entries.firstOrNull { it.value == m.clip }?.key
+        val cur = m.body.clips.entries.firstOrNull { it.value == m.clip }?.key
         if (cur == "Summon" || cur == "Attack" || cur == "Damage") return          // o fim da ação leva à pose certa
         if (defense) { if (!play(m, "Defense", 0.12f)) rest(m, 0.12f) } else rest(m, 0.35f)
     }
@@ -134,48 +174,62 @@ class Monsters3D(private val view3d: TextureView) {
         if (m.ready && play(m, "Destroy", 0.1f)) m.dying = true else drop(zone)
     }
 
+    /** Tira todos da cena; os modelos continuam prontos. */
     fun clear() { monsters.keys.toList().forEach { drop(it) } }
+
+    /** Tira todos e esquece o que estava carregado (modelos trocados). */
+    fun flush() { clear(); bodies.toList().forEach { destroyBody(it) } }
 
     private fun drop(zone: String) {
         val m = monsters.remove(zone) ?: return
-        queue.remove(m)
-        val a = m.asset ?: return
-        if (loading === m) { resources.asyncCancelLoad(); loading = null }
-        scene.removeEntities(a.entities)
-        loader.destroyAsset(a)
-        m.asset = null
+        if (m.ready) m.body.asset?.let { scene.removeEntities(it.entities) }
+        m.ready = false
+        m.body.owner = null
+        if (!dead) trim()
     }
 
     private fun load() {
-        loading?.let { m ->
+        loading?.let { b ->
             resources.asyncUpdateLoad()
-            if (resources.asyncGetLoadProgress() >= 1f) { loading = null; start(m) }
+            if (resources.asyncGetLoadProgress() >= 1f) { loading = null; finish(b) }
             return
         }
-        val m = queue.removeFirstOrNull() ?: return
-        val a = loader.createAsset(m.data!!)
-        if (a == null) { Log.e(TAG, "${m.model.id}: .glb recusado"); monsters.remove(m.zone.name); return }
-        m.asset = a
-        if (!resources.asyncBeginLoad(a)) { Log.e(TAG, "${m.model.id}: recursos recusados"); monsters.remove(m.zone.name); loader.destroyAsset(a); return }
-        loading = m
+        val b = queue.removeFirstOrNull() ?: return
+        val a = loader.createAsset(b.data!!)
+        if (a == null) { Log.e(TAG, "${b.model.id}: .glb recusado"); fail(b); return }
+        b.asset = a
+        if (!resources.asyncBeginLoad(a)) { Log.e(TAG, "${b.model.id}: recursos recusados"); fail(b); return }
+        loading = b
+    }
+
+    private fun fail(b: Body) { b.owner?.let { monsters.remove(it.zone.name) }; destroyBody(b) }
+
+    private fun finish(b: Body) {
+        val a = b.asset ?: return
+        val animator = a.instance.animator; b.animator = animator
+        for (i in 0 until animator.animationCount) b.clips[animator.getAnimationName(i)] = i
+        val rm = engine.renderableManager
+        for (e in a.renderableEntities) { val i = rm.getInstance(e); rm.setCulling(i, false); rm.setCastShadows(i, false) }   // ossos saem da caixa parada
+        a.releaseSourceData(); b.data = null
+        b.ready = true
+        Log.i(TAG, "${b.model.id} carregado: ${animator.animationCount} animações")
+        b.owner?.let { start(it) }
+        trim()
     }
 
     private fun start(m: Monster) {
-        val a = m.asset ?: return
-        val animator = a.instance.animator; m.animator = animator
-        for (i in 0 until animator.animationCount) m.clips[animator.getAnimationName(i)] = i
-        val rm = engine.renderableManager
-        for (e in a.renderableEntities) { val i = rm.getInstance(e); rm.setCulling(i, false); rm.setCastShadows(i, false) }   // ossos saem da caixa parada
-        a.releaseSourceData(); m.data = null
+        val a = m.body.asset ?: return
         m.ready = true
+        m.clip = -1; m.previous = -1
         if (!play(m, "Summon", 0f)) rest(m, 0f)
         place(m); step(m, 0f)
         scene.addEntities(a.entities)
-        Log.i(TAG, "${m.model.id} em ${m.zone.name}: ${animator.animationCount} animações")
+        Log.i(TAG, "${m.model.id} em ${m.zone.name}")
+        onShown(m.zone.name, m.model.id, SystemClock.elapsedRealtime() - m.asked)
     }
 
     private fun play(m: Monster, name: String, fade: Float): Boolean {
-        val i = m.clips[name] ?: return false
+        val i = m.body.clips[name] ?: return false
         if (m.clip >= 0 && fade > 0f) { m.previous = m.clip; m.previousTime = m.time; m.fade = 0f; m.fadeLength = fade } else m.previous = -1
         m.clip = i; m.time = 0f
         return true
@@ -185,7 +239,7 @@ class Monsters3D(private val view3d: TextureView) {
 
     /** Avança a animação; false = acabou o Destroy. */
     private fun step(m: Monster, dt: Float): Boolean {
-        val an = m.animator ?: return true
+        val an = m.body.animator ?: return true
         if (m.clip < 0) return true
         val name = an.getAnimationName(m.clip); val length = an.getAnimationDuration(m.clip)
         m.time += dt
@@ -193,7 +247,7 @@ class Monsters3D(private val view3d: TextureView) {
         else if (m.time >= length) {
             if (name == "Destroy") return false
             if (name == "Defense" && !m.defense) rest(m, 0.35f)
-            else if (m.defense && name != "Defense" && m.clips.containsKey("Defense")) play(m, "Defense", 0.12f)
+            else if (m.defense && name != "Defense" && m.body.clips.containsKey("Defense")) play(m, "Defense", 0.12f)
             else rest(m, 0.12f)
         }
         an.applyAnimation(m.clip, m.time)
@@ -207,7 +261,7 @@ class Monsters3D(private val view3d: TextureView) {
 
     /** Posição na casa: T(casa) · Ry(180°, de frente para o oponente) · T(desvio da guarda) · Ry(giro da guarda) · escala. */
     private fun place(m: Monster) {
-        val a = m.asset ?: return
+        val a = m.body.asset ?: return
         val s = m.model.scale; val k = m.defK
         var th = 0.0; var px = 0.0; var pz = 0.0
         val yaw = m.model.defYaw; val shift = m.model.defShift
@@ -257,7 +311,7 @@ class Monsters3D(private val view3d: TextureView) {
     }
 
     fun destroy() {
-        clear()
+        flush()
         dead = true
         ui.detach()
         resources.destroy(); loader.destroy(); materials.destroyMaterials(); materials.destroy()
@@ -270,6 +324,8 @@ class Monsters3D(private val view3d: TextureView) {
 
     companion object {
         private const val TAG = "YGO3D"
+        /** Modelos livres guardados na GPU. */
+        const val WARM = 5
         private const val DEF_RAMP_S = 0.9
     }
 }

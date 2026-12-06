@@ -20,7 +20,8 @@ import kotlin.math.hypot
 /**
  * Reconhecimento da carta pela arte: recorta a arte na posição fixa dentro da carta, compara com cartas-indice.json (ORB) e
  * dá nota pelos pontos que concordam num mesmo giro, escala e deslocamento. O giro achado diz ATK/DEF.
- * Não é seguro entre threads: usar sempre da mesma.
+ * [identify] pode rodar em várias
+ * threads ao mesmo tempo (cada uma com seu ORB; o índice só é lido).
  */
 class CardId(indexJson: String, decode: (String) -> ByteArray) {
     class Card(val passcode: Int, val name: String)
@@ -33,8 +34,8 @@ class CardId(indexJson: String, decode: (String) -> ByteArray) {
     private val owner: IntArray
     private val pts: FloatArray
     private val des: Mat
-    private val orb = ORB.create(800)
-    private val matcher = BFMatcher.create(Core.NORM_HAMMING, false)
+    private class Tools { val orb: ORB = ORB.create(800); val matcher: BFMatcher = BFMatcher.create(Core.NORM_HAMMING, false) }
+    private val tools = object : ThreadLocal<Tools>() { override fun initialValue() = Tools() }
 
     init {
         val list = JSONObject(indexJson).getJSONArray("cards")
@@ -74,11 +75,14 @@ class CardId(indexJson: String, decode: (String) -> ByteArray) {
         val m = Imgproc.getPerspectiveTransform(a, b); val art = Mat()
         Imgproc.warpPerspective(gray, art, m, Size(ART_PX, ART_PX), Imgproc.INTER_LINEAR)
         val kp = MatOfKeyPoint(); val d = Mat()
-        orb.detectAndCompute(art, Mat(), kp, d)
+        val tool = tools.get()!!
+        val noMask = Mat()
+        tool.orb.detectAndCompute(art, noMask, kp, d)
+        noMask.release()
         val groups = HashMap<Int, ArrayList<Pair<Point, Point>>>()
         if (d.rows() >= MIN_SCORE) {
             val matches = MatOfDMatch()
-            matcher.match(d, des, matches)
+            tool.matcher.match(d, des, matches)
             val k = kp.toArray()
             for (x in matches.toArray()) {
                 if (x.trainIdx < 0 || x.distance >= 64f) continue
