@@ -84,7 +84,8 @@ class Monsters3D(private val view3d: TextureView) {
         view.scene = scene; view.camera = camera
         view.blendMode = View.BlendMode.TRANSLUCENT
         // o gráfico do emulador (SwiftShader) não compila os shaders de pós-processamento e derrubava o app: lá fica desligado
-        if (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") view.isPostProcessingEnabled = false
+        // (o modo TRANSLUCENT também exige um desses shaders; sem ele o fundo continua transparente pelo clear)
+        if (Build.HARDWARE == "ranchu" || Build.HARDWARE == "goldfish") { view.blendMode = View.BlendMode.OPAQUE; view.isPostProcessingEnabled = false }
         scene.skybox = null
         renderer.clearOptions = Renderer.ClearOptions().apply { clear = true; clearColor = floatArrayOf(0f, 0f, 0f, 0f) }
         camera.setExposure(16f, 1f / 125f, 100f)
