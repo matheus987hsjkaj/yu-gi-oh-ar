@@ -74,6 +74,11 @@ def main(argv):
     lst["modelos"] = sorted(by_id.values(), key=lambda m: m["id"])
     json.dump(lst, open(LIST, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(f"lista: {len(lst['modelos'])} modelos, {sum(m['bytes'] for m in lst['modelos']) / 1e6:.0f} MB")
+    try:                                    # medidas para o AR nativo do app
+        import native_metrics
+        native_metrics.main()
+    except ImportError:
+        print("AVISO: instale o playwright e rode tools/models/native_metrics.py (o app nativo precisa de nativo.json)")
 
 
 if __name__ == "__main__":
