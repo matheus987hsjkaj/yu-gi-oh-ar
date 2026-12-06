@@ -10,8 +10,8 @@ android {
         applicationId = "com.ks.yugiohar"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.9"
+        versionCode = 8
+        versionName = "1.0"
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }   // Poco e emulador
     }
     buildTypes { getByName("debug") { isMinifyEnabled = false } }
@@ -32,4 +32,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.webkit:webkit:1.12.1")
+    val filament = "1.57.1"                                  // monstros 3D do AR nativo
+    implementation("com.google.android.filament:filament-android:$filament")
+    implementation("com.google.android.filament:gltfio-android:$filament")
 }

@@ -20,6 +20,19 @@ P
 }
 adb install -g "$APK"
 adb logcat -c
+# AR nativo com monstros (tela inicial): congela e invoca 2 monstros sozinho (autotest)
+adb shell am start -W -n $PKG/.MonsterArActivity --ez autotest true
+sleep 60; alive "AR nativo com monstros"
+adb exec-out screencap -p > tela_monstros.png
+if adb logcat -d -s YGO3D | grep -q "animações"; then echo "OK modelo 3D carregado"; else echo "FALHA nenhum modelo 3D carregado"; fi
+adb logcat -d -s YGOAr YGO3D YGOModelos | tail -30
+tap "Gravar 20 s"
+sleep 28; alive "AR com monstros depois de gravar"
+tap "Atacar"
+tap "Atualizar modelos"
+sleep 15; alive "atualização de modelos"
+adb logcat -d -s YGOModelos YGOAr | tail -8
+adb shell am force-stop $PKG
 adb shell am start -W -n $PKG/.WebArActivity
 sleep 25
 alive "tela AR"
@@ -46,4 +59,4 @@ adb shell ls -l /sdcard/Download/
 adb logcat -d -s YGOCam | grep "canal com" | tail -1
 adb logcat -d -s YGONative YGOPose | tail -25
 adb logcat -d > logcat-full.txt
-grep -E "YGOCam|YGOPose|YGONative|FATAL EXCEPTION|AndroidRuntime|chromium.*Uncaught|Console" logcat-full.txt | head -300 > logcat.txt || true
+grep -E "YGOAr|YGO3D|YGOModelos|filament|Filament|YGOCam|YGOPose|YGONative|FATAL EXCEPTION|AndroidRuntime|chromium.*Uncaught|Console" logcat-full.txt | head -300 > logcat.txt || true
