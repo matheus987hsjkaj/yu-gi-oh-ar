@@ -280,13 +280,12 @@ class NativeArActivity : AppCompatActivity(), SurfaceHolder.Callback {
             if ((frameNo % 15L == 0L || !ok) && orbBusy.compareAndSet(false, true)) {
                 val copy = gray.clone(); val then = tk.h?.clone(); val h = handler
                 orbExec.execute {
-                    val abs = try { tk.absolute(copy) } catch (e: Exception) { Log.e(TAG, "orb", e); null }
-                    copy.release()
+                    val abs = try { tk.absolute(copy, then) } catch (e: Exception) { Log.e(TAG, "orb", e); null }
                     val posted = h?.post {
-                        if (abs != null && tracker === tk) { lastCorr = tk.correct(abs, then, gray); orbRuns++ }
-                        abs?.h?.release(); then?.release(); orbBusy.set(false)
+                        if (abs != null && tracker === tk) { lastCorr = tk.correct(abs, then, copy, gray); orbRuns++ }
+                        abs?.h?.release(); then?.release(); copy.release(); orbBusy.set(false)
                     } ?: false
-                    if (!posted) orbBusy.set(false)
+                    if (!posted) { copy.release(); orbBusy.set(false) }
                 }
             }
         }

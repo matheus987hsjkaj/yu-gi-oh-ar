@@ -1,5 +1,6 @@
 package com.ks.yugiohar
 
+import android.util.Log
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ContentValues
@@ -169,7 +170,12 @@ class WebArActivity : AppCompatActivity() {
         return if (pageAcks) !waiting || since > 500 else since >= 45       // 500 ms: resposta perdida
     }
 
+    /** O que o rastreio nativo e o vídeo no app exigem do aparelho (vai no diagnóstico e no log). */
+    private val channelInfo: String get() = "binário=$binary, porta=${WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_PORT_SET_MESSAGE_CALLBACK)}, " +
+        "OpenCV=${pose != null}, WebView ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName}"
+
     private fun openPort() {
+        Log.i("YGOCam", "canal com a página: $channelInfo")
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.CREATE_WEB_MESSAGE_CHANNEL) ||
             !WebViewFeature.isFeatureSupported(WebViewFeature.POST_WEB_MESSAGE)) return
         val ch = WebViewCompat.createWebMessageChannel(web)
@@ -268,8 +274,8 @@ class WebArActivity : AppCompatActivity() {
         fun cameraFov(): Double = camera?.fovDeg ?: 68.0
 
         @JavascriptInterface
-        fun cameraStatus(): String = (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (camera?.let { c -> " · JPEG ${"%.0f".format(c.jpegMs)} ms" + (if (c.ageMs >= 0) ", idade do quadro ${"%.0f".format(c.ageMs)} ms" else "") } ?: "") + (if (binary) "" else " (base64)") + (pose?.let { " · rastreio nativo %.0f ms, %d perdas".format(it.trackMs, it.lost) } ?: " · sem rastreio nativo") +
-            (direct?.takeIf { it.on }?.let { " · vídeo no app %.1f/s, converter %.0f ms, atrasados %d".format(it.shownPerSec, camera?.drawMs ?: 0.0, it.lateShows) } ?: "")
+        fun cameraStatus(): String = "app ${BuildConfigInfo.VERSION} · " + (camera?.status ?: "sem câmera") + " · ${camera?.frames ?: 0} quadros" + (camera?.let { c -> " · JPEG ${"%.0f".format(c.jpegMs)} ms" + (if (c.ageMs >= 0) ", idade do quadro ${"%.0f".format(c.ageMs)} ms" else "") } ?: "") + (if (binary) "" else " (base64)") + (pose?.let { " · rastreio nativo %.0f ms, %d perdas".format(it.trackMs, it.lost) } ?: " · sem rastreio nativo") +
+            (direct?.takeIf { it.on }?.let { " · vídeo no app %.1f/s, converter %.0f ms, atrasados %d".format(it.shownPerSec, camera?.drawMs ?: 0.0, it.lateShows) } ?: " · vídeo no app desligado ($channelInfo)")
     }
 
     companion object { const val URL = "https://matheus987hsjkaj.github.io/yu-gi-oh-ar/web-ar-teste/" }
