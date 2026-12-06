@@ -73,6 +73,9 @@ class Monsters3D(private val view3d: TextureView) {
     init {
         view.scene = scene; view.camera = camera
         view.blendMode = View.BlendMode.TRANSLUCENT
+        // sem FXAA (o shader dele não compila no emulador e derrubava o app): bordas suavizadas por MSAA
+        view.antiAliasing = View.AntiAliasing.NONE
+        view.multiSampleAntiAliasingOptions = View.MultiSampleAntiAliasingOptions().apply { enabled = true }
         scene.skybox = null
         renderer.clearOptions = Renderer.ClearOptions().apply { clear = true; clearColor = floatArrayOf(0f, 0f, 0f, 0f) }
         camera.setExposure(16f, 1f / 125f, 100f)
