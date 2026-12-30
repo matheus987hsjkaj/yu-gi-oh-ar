@@ -33,6 +33,14 @@
    "hash": "29b40f10d6"
   },
   {
+   "id": "big_jaws_normal",
+   "arquivo": "big_jaws_normal.glb",
+   "passcode": 51254277,
+   "carta": "Big Jaws",
+   "bytes": 1279572,
+   "hash": "641a60e021"
+  },
+  {
    "id": "buzzsaw_shark",
    "arquivo": "buzzsaw_shark.glb",
    "passcode": 7150545,

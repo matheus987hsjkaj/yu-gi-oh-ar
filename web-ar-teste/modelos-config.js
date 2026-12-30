@@ -4,6 +4,7 @@
  * Xyz ≈ 19–23 cm², evoluções ≈ 25 cm². Os fatores antigos compensavam a medida errada e foram substituídos. */
 export const MODEL_CONFIG = {
   big_jaws: { size: 1.2, passcode: 55697723, aliases: ["surfacing_big_jaws", "surfacing big jaws"] },      // Surfacing Big Jaws
+  big_jaws_normal: { size: 1.2, passcode: 51254277 },      // Big Jaws (mesmo corpo do Surfacing, sem efeitos)
   nash_knight: { size: 1.2, passcode: 34876719, aliases: ["n.as.h._knight", "nash"] },    // N.As.H. Knight
   buzzsaw_shark: { size: 0.85, passcode: 7150545, aliases: ["serra", "buzzsaw"] },   // "serra pode ser menor também" (responsável, 2026-11-27)
   abyss_shark: { size: 1.1, passcode: 61496006, aliases: ["abyss"] },
